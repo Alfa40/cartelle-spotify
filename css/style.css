@@ -440,3 +440,13 @@ button.play.small-play.spotify { background: #1ed760; color: #062b14; box-shadow
 .dj-ascolto { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 12px 14px; border-radius: var(--r-md); background: var(--accent-soft); }
 .dj-ascolto[hidden] { display: none; }
 .dj-ascolto audio { width: 100%; }
+
+/* ---- Filtri nella scelta del brano ---- */
+.gen-chips { margin: 12px 0 4px; }
+.filtri-btn { text-decoration: none !important; font-weight: 800; padding-left: 0 !important; color: var(--accent-deep) !important; }
+.filtri-box { background: var(--surface-2); border-radius: var(--r-md); padding: 4px 14px 12px; margin-bottom: 8px; }
+.filtri-box[hidden] { display: none; }
+.filtri-box .chip { background: var(--surface); }
+.filtri-box .chip.on { background: var(--accent-soft); }
+.gen-tag { font-size: .78rem; color: var(--accent-deep); font-weight: 700; cursor: pointer; align-self: flex-start; padding: 2px 0; }
+@media (prefers-color-scheme: dark) { .gen-tag, .filtri-btn { color: var(--accent) !important; } }

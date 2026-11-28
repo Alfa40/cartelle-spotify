@@ -312,14 +312,19 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/brani":
             out = []
             for b in libreria.leggi_indice():
-                x = {k: b.get(k) for k in ("id", "titolo", "artista", "album", "anno", "durata", "isrc")}
-                fv = ANALISI / f"{b['id']}.voce.json"
-                if fv.exists():
-                    try:
-                        rit = json.loads(fv.read_text(encoding="utf-8")).get("ritornello") or {}
-                        x["ritornello_da"] = rit.get("da")
-                    except ValueError:
-                        pass
+                x = {k: b.get(k) for k in ("id", "titolo", "artista", "album", "anno", "durata", "isrc", "genere")}
+                if b.get("genere_tuo"):
+                    x["genere"] = b["genere_tuo"]
+                for nome, fz in (("voce", lambda d: {"ritornello_da": (d.get("ritornello") or {}).get("da"),
+                                                     "ha_ritornello": bool(d.get("ritornello"))}),
+                                 ("", lambda d: {"bpm": d.get("bpm"), "camelot": d.get("camelot"), "nota": d.get("nota")}),
+                                 ("testo", lambda d: {"lingua": d.get("lingua", ""), "parole": len(d.get("parole", []))})):
+                    fa = ANALISI / (f"{b['id']}.{nome}.json" if nome else f"{b['id']}.json")
+                    if fa.exists():
+                        try:
+                            x.update(fz(json.loads(fa.read_text(encoding="utf-8"))))
+                        except ValueError:
+                            pass
                 out.append(x)
             return self._json(out)
         if p == "/api/preset":
@@ -378,6 +383,15 @@ class Gestore(BaseHTTPRequestHandler):
             corpo = json.loads(testo)
         except ValueError:
             return self._json({"errore": "richiesta non valida"}, 400)
+        m = re.match(r"^/api/brano/([\w\-]+)/genere$", p)
+        if m:
+            brani = libreria.leggi_indice()
+            b = next((x for x in brani if x["id"] == m.group(1)), None)
+            if not b:
+                return self._json({"errore": "non trovato"}, 404)
+            b["genere_tuo"] = str(corpo.get("genere", ""))[:80]
+            libreria._salva_indice(brani)
+            return self._json({"ok": True})
         if p == "/api/richiesta":
             if not corpo.get("preset") or not corpo.get("brano"):
                 return self._json({"errore": "servono preset e brano"}, 400)
@@ -397,6 +411,10 @@ def main() -> None:
     threading.Thread(target=controlla_github, daemon=True).start()
     threading.Thread(target=guarda_cartella, daemon=True).start()
     threading.Thread(target=anteprime_mancanti, daemon=True).start()
+    try:
+        libreria.aggiorna_generi()
+    except Exception as e:
+        log(f"Generi: {e}")
     log(f"DJ AI in ascolto su 127.0.0.1:{PORTA}")
     ThreadingHTTPServer(("127.0.0.1", PORTA), Gestore).serve_forever()
 

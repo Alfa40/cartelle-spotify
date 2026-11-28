@@ -137,3 +137,9 @@ export function anteprimaUrl(id) {
   const cfg = read(K.cfg, null);
   return cfg ? `${cfg.pc}/api/anteprima/${encodeURIComponent(id)}.m4a?k=${encodeURIComponent(cfg.chiave)}` : '';
 }
+
+// Cambia il genere di un brano della libreria (lo ricorda il PC).
+export async function setGenere(id, genere) {
+  await pc(`/api/brano/${encodeURIComponent(id)}/genere`, { method: 'POST', body: { genere } });
+  write(K.brani, cached.brani().map((b) => (b.id === id ? { ...b, genere } : b)));
+}
