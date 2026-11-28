@@ -433,3 +433,10 @@ textarea:focus { outline: none; border-color: var(--accent); background: var(--s
 .spesa-voce .chips .chip { min-height: 32px; padding: 4px 12px; font-size: .85rem; text-decoration: none; color: var(--text); display: inline-flex; align-items: center; }
 .spesa-voce.presa { opacity: .55; }
 .spesa-voce .txt .muted:last-child { white-space: normal; }
+
+/* ---- Ascolto nella scelta del brano ---- */
+button.play.small-play { width: 40px; height: 40px; min-height: 40px; font-size: .85rem; }
+button.play.small-play.spotify { background: #1ed760; color: #062b14; box-shadow: 0 3px 0 #149c45; }
+.dj-ascolto { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 12px 14px; border-radius: var(--r-md); background: var(--accent-soft); }
+.dj-ascolto[hidden] { display: none; }
+.dj-ascolto audio { width: 100%; }

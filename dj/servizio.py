@@ -23,7 +23,7 @@ if sys.stdout:  # con pythonw (senza finestra) non c'è uscita
     sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).parent))
 from motore import libreria, preset as presets, rendi  # noqa: E402
-from motore.percorsi import DATI, REMIX  # noqa: E402
+from motore.percorsi import ANALISI, DATI, REMIX  # noqa: E402
 
 PORTA = 8790
 CHIAVE = (DATI / "servizio_chiave.txt").read_text(encoding="utf-8").strip()
@@ -151,6 +151,21 @@ def prepara(bid: str) -> None:
                        encoding="utf-8", errors="replace", creationflags=NASCOSTO)
     riga = next((x for x in (r.stdout or "").splitlines() if x.startswith("Pronto")), (r.stderr or "errore").strip()[-200:])
     log(f"Preparazione {bid}: {riga}")
+    b = next((x for x in libreria.leggi_indice() if x["id"] == bid), None)
+    if b:
+        try:
+            anteprima(b)
+        except Exception as e:
+            log(f"Anteprima {bid}: {str(e)[:150]}")
+
+
+def anteprime_mancanti() -> None:
+    """All'avvio: prepara le versioni leggere che mancano, così l'ascolto dal telefono parte subito."""
+    for b in libreria.leggi_indice():
+        try:
+            anteprima(b)
+        except Exception as e:
+            log(f"Anteprima {b['id']}: {str(e)[:150]}")
 
 
 def lavoratore() -> None:
@@ -222,6 +237,21 @@ def controlla_github() -> None:
         time.sleep(60)
 
 
+# ---------------------------------------------------------------- anteprime per il telefono
+ANTEPRIME = DATI / "anteprime"
+
+
+def anteprima(b: dict) -> Path:
+    """Versione leggera del brano (AAC 128k) da ascoltare sul telefono mentre lo si sceglie."""
+    ANTEPRIME.mkdir(exist_ok=True)
+    f = ANTEPRIME / f"{b['id']}.m4a"
+    if not f.exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(libreria.percorso(b)), "-vn", "-ac", "2",
+                        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(f)],
+                       check=True, creationflags=NASCOSTO)
+    return f
+
+
 # ---------------------------------------------------------------- web
 class Gestore(BaseHTTPRequestHandler):
     def log_message(self, *a):  # niente righe per ogni richiesta
@@ -252,7 +282,9 @@ class Gestore(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _autorizzato(self) -> bool:
-        if self.headers.get("X-Chiave") == CHIAVE:
+        from urllib.parse import parse_qs
+        k = parse_qs(urlparse(self.path).query).get("k", [""])[0]
+        if self.headers.get("X-Chiave") == CHIAVE or k == CHIAVE:
             return True
         self._json({"errore": "chiave mancante o sbagliata"}, 401)
         return False
@@ -278,8 +310,18 @@ class Gestore(BaseHTTPRequestHandler):
         if not self._autorizzato():
             return
         if p == "/api/brani":
-            return self._json([{k: b.get(k) for k in ("id", "titolo", "artista", "album", "anno", "durata", "isrc")}
-                               for b in libreria.leggi_indice()])
+            out = []
+            for b in libreria.leggi_indice():
+                x = {k: b.get(k) for k in ("id", "titolo", "artista", "album", "anno", "durata", "isrc")}
+                fv = ANALISI / f"{b['id']}.voce.json"
+                if fv.exists():
+                    try:
+                        rit = json.loads(fv.read_text(encoding="utf-8")).get("ritornello") or {}
+                        x["ritornello_da"] = rit.get("da")
+                    except ValueError:
+                        pass
+                out.append(x)
+            return self._json(out)
         if p == "/api/preset":
             return self._json([{"id": k, "nome": v.get("nome", k), "descrizione": v.get("descrizione", ""), "tipo": v["tipo"]}
                                for k, v in presets.elenco().items()])
@@ -289,27 +331,38 @@ class Gestore(BaseHTTPRequestHandler):
             return self._json(leggi()[-100:])
         m = re.match(r"^/api/audio/([\w\-]+\.m4a)$", p)
         if m:
-            f = REMIX / unquote(m.group(1))
-            if not f.exists():
+            return self._file(REMIX / unquote(m.group(1)))
+        m = re.match(r"^/api/anteprima/([\w\-]+)\.m4a$", p)
+        if m:
+            b = next((x for x in libreria.leggi_indice() if x["id"] == m.group(1)), None)
+            if not b:
                 return self._json({"errore": "non trovato"}, 404)
-            dati = f.read_bytes()
-            inizio, fine, stato = 0, len(dati) - 1, 200
-            rng = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
-            if rng and (rng.group(1) or rng.group(2)):
-                inizio = int(rng.group(1) or 0)
-                fine = min(int(rng.group(2)) if rng.group(2) else len(dati) - 1, len(dati) - 1)
-                stato = 206
-            self.send_response(stato)
-            self._cors()
-            self.send_header("Content-Type", "audio/mp4")
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(fine - inizio + 1))
-            if stato == 206:
-                self.send_header("Content-Range", f"bytes {inizio}-{fine}/{len(dati)}")
-            self.end_headers()
-            self.wfile.write(dati[inizio:fine + 1])
-            return
+            return self._file(anteprima(b))
         self._json({"errore": "non trovato"}, 404)
+
+    def _file(self, f: Path):
+        if not f or not f.exists():
+            return self._json({"errore": "non trovato"}, 404)
+        dati = f.read_bytes()
+        inizio, fine, stato = 0, len(dati) - 1, 200
+        rng = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if rng and (rng.group(1) or rng.group(2)):
+            if rng.group(1):
+                inizio = int(rng.group(1))
+                fine = min(int(rng.group(2)) if rng.group(2) else len(dati) - 1, len(dati) - 1)
+            else:                                   # "bytes=-N": gli ultimi N byte
+                inizio = max(0, len(dati) - int(rng.group(2)))
+            stato = 206
+        self.send_response(stato)
+        self._cors()
+        self.send_header("Content-Type", "audio/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.send_header("Content-Length", str(fine - inizio + 1))
+        if stato == 206:
+            self.send_header("Content-Range", f"bytes {inizio}-{fine}/{len(dati)}")
+        self.end_headers()
+        self.wfile.write(dati[inizio:fine + 1])
 
     def _post(self):
         if not self._autorizzato():
@@ -343,6 +396,7 @@ def main() -> None:
     threading.Thread(target=lavoratore, daemon=True).start()
     threading.Thread(target=controlla_github, daemon=True).start()
     threading.Thread(target=guarda_cartella, daemon=True).start()
+    threading.Thread(target=anteprime_mancanti, daemon=True).start()
     log(f"DJ AI in ascolto su 127.0.0.1:{PORTA}")
     ThreadingHTTPServer(("127.0.0.1", PORTA), Gestore).serve_forever()
 

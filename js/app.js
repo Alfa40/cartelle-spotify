@@ -1,13 +1,13 @@
-import * as auth from './auth.js?v=15';
-import * as api from './api.js?v=15';
-import * as folders from './folders.js?v=15';
-import * as lib from './library.js?v=15';
-import * as crit from './criteria.js?v=15';
-import * as catalog from './catalog.js?v=15';
-import * as tags from './tags.js?v=15';
-import { ICONS } from './icons.js?v=15';
-import * as dj from './dj.js?v=15';
-import * as spesa from './spesa.js?v=15';
+import * as auth from './auth.js?v=16';
+import * as api from './api.js?v=16';
+import * as folders from './folders.js?v=16';
+import * as lib from './library.js?v=16';
+import * as crit from './criteria.js?v=16';
+import * as catalog from './catalog.js?v=16';
+import * as tags from './tags.js?v=16';
+import { ICONS } from './icons.js?v=16';
+import * as dj from './dj.js?v=16';
+import * as spesa from './spesa.js?v=16';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1171,7 +1171,7 @@ async function showRemix() {
 
   const drawAll = () => { drawPc(); drawNew(); drawWait(); drawList(); };
 
-  const play = async (file) => {
+  const suonaRemix = async (file) => {
     const v = dj.cached.remix().find((x) => x.file === file);
     const box = document.getElementById('dj-player');
     if (!saved.has(file) && !online) { toast('Questo remix è sul PC: accendilo per scaricarlo sul telefono'); return; }
@@ -1194,10 +1194,28 @@ async function showRemix() {
   const pickSong = (field) => {
     const s = sheet(`<h3>Scegli il brano</h3>
       <input id="dj-q" placeholder="Cerca titolo o artista…" autocomplete="off">
+      <div id="dj-ascolto" class="dj-ascolto" hidden></div>
       <div id="dj-res"></div>
       <div class="row"><button class="ghost" data-x>Chiudi</button></div>`);
     const q = s.el.querySelector('#dj-q');
     const res = s.el.querySelector('#dj-res');
+    const box = s.el.querySelector('#dj-ascolto');
+    let ascolto = null; // id del brano che sta suonando
+    const ferma = () => { const a = box.querySelector('audio'); if (a) a.pause(); box.hidden = true; box.innerHTML = ''; ascolto = null; segna(); };
+    const segna = () => res.querySelectorAll('[data-ascolta]').forEach((b) => { b.textContent = b.dataset.ascolta === ascolto ? '⏸' : '▶'; });
+    const ascolta = (b) => {
+      if (ascolto === b.id) { ferma(); return; }
+      if (!online) { toast('Per ascoltare i brani della libreria serve il PC acceso'); return; }
+      ascolto = b.id;
+      box.hidden = false;
+      box.innerHTML = `<b>${esc(b.titolo)}</b><span class="muted small-text">${esc(b.artista)}${b.ritornello_da ? ' · parte dal ritornello' : ''}</span>
+        <audio controls autoplay playsinline src="${esc(dj.anteprimaUrl(b.id))}"></audio>`;
+      const a = box.querySelector('audio');
+      a.addEventListener('loadedmetadata', () => { if (b.ritornello_da) a.currentTime = Math.max(0, b.ritornello_da - 1); }, { once: true });
+      a.addEventListener('error', () => toast('Non riesco a farlo sentire: il PC è acceso?'), { once: true });
+      a.play().catch(() => {});
+      segna();
+    };
     let spot = [], timer = null, seq = 0;
     const draw = () => {
       const t = q.value.trim().toLowerCase();
@@ -1205,12 +1223,14 @@ async function showRemix() {
       res.innerHTML = `
         <h4>Nella libreria del PC (${dj.cached.brani().length})</h4>
         <ul class="list">${lib.map((b) => `<li class="tap" data-lib="${esc(b.id)}"><div class="cover folder-ico">💿</div>
-          <div class="txt"><span class="name">${esc(b.titolo)}</span><span class="muted small-text">${esc(b.artista)}</span></div></li>`).join('')
+          <div class="txt"><span class="name">${esc(b.titolo)}</span><span class="muted small-text">${esc(b.artista)}</span></div>
+          <button class="play small-play" data-ascolta="${esc(b.id)}" aria-label="Ascolta ${esc(b.titolo)}">${ascolto === b.id ? '⏸' : '▶'}</button></li>`).join('')
           || '<li class="muted small-text">Nessun brano</li>'}</ul>
         ${t ? `<h4>Su Spotify</h4>
         <p class="muted small-text">Se il brano non è ancora nella libreria, il PC lo segna nella lista della spesa.</p>
         <ul class="list">${spot.map((x, i) => `<li class="tap" data-sp="${i}">${cover(x.album?.images)}
-          <div class="txt"><span class="name">${esc(x.name)}</span><span class="muted small-text">${esc(x.artists.map((a) => a.name).join(', '))}</span></div></li>`).join('')
+          <div class="txt"><span class="name">${esc(x.name)}</span><span class="muted small-text">${esc(x.artists.map((a) => a.name).join(', '))}</span></div>
+          <button class="play small-play spotify" data-sp-play="${i}" aria-label="Ascolta su Spotify">▶</button></li>`).join('')
           || '<li class="muted small-text">…</li>'}</ul>` : ''}`;
     };
     q.addEventListener('input', () => {
@@ -1227,6 +1247,15 @@ async function showRemix() {
       }, 350);
     });
     res.addEventListener('click', (ev) => {
+      const pa = ev.target.closest('[data-ascolta]');
+      if (pa) { ascolta(dj.cached.brani().find((b) => b.id === pa.dataset.ascolta)); return; }
+      const ps = ev.target.closest('[data-sp-play]');
+      if (ps) {
+        const x = spot[ps.dataset.spPlay];
+        ferma();
+        play((d) => api.playUris([x.uri], d), `${x.name} su Spotify`);
+        return;
+      }
       const li = ev.target.closest('li[data-lib], li[data-sp]');
       if (!li) return;
       if (li.dataset.lib) req[field] = li.dataset.lib;
@@ -1234,10 +1263,12 @@ async function showRemix() {
         const x = spot[li.dataset.sp];
         req[field] = { titolo: x.name, artisti: x.artists.map((a) => a.name), isrc: x.external_ids?.isrc || '', uri: x.uri };
       }
+      ferma();
       s.close();
       drawNew();
     });
-    s.el.querySelector('[data-x]').onclick = s.close;
+    s.el.querySelector('[data-x]').onclick = () => { ferma(); s.close(); };
+    s.el.parentElement.addEventListener('click', (e) => { if (e.target === s.el.parentElement) ferma(); });
     draw();
     setTimeout(() => q.focus(), 60);
   };
@@ -1263,7 +1294,7 @@ async function showRemix() {
     const d = t.closest('[data-dismiss]');
     if (d) { dj.dismiss(d.dataset.dismiss); drawWait(); return; }
     const pf = t.closest('[data-play-file]') || t.closest('li[data-file]');
-    if (pf) { play(pf.dataset.playFile || pf.dataset.file); return; }
+    if (pf) { suonaRemix(pf.dataset.playFile || pf.dataset.file); return; }
     if (t.closest('#dj-forget') && await confirmSheet('Scollegare il DJ AI da questo telefono? I remix scaricati restano.', 'Scollega')) {
       dj.forget(); showRemix();
     }

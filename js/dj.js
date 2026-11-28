@@ -130,3 +130,10 @@ export async function audioUrl(file) {
   return URL.createObjectURL(blob);
 }
 export const removeAudio = (file) => tx('readwrite', (s) => s.delete(file));
+
+// Indirizzo per ascoltare un brano della libreria del PC (versione leggera). La chiave va nell'indirizzo
+// perché il lettore audio del telefono non può mandarla in altro modo; il PC si raggiunge solo da Tailscale.
+export function anteprimaUrl(id) {
+  const cfg = read(K.cfg, null);
+  return cfg ? `${cfg.pc}/api/anteprima/${encodeURIComponent(id)}.m4a?k=${encodeURIComponent(cfg.chiave)}` : '';
+}
