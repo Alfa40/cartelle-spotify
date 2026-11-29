@@ -306,6 +306,32 @@ def parte_leggera(bid: str, parte: str) -> Path | None:
     return f
 
 
+def pezzo_leggero(bid: str, parte: str, da: float, a: float) -> Path | None:
+    """Solo il pezzo che serve (es. i 15 secondi del ritornello), mono e leggero: si scarica in un attimo."""
+    from motore import stem
+    b = next((x for x in libreria.leggi_indice() if x["id"] == bid), None)
+    if not b:
+        return None
+    da, a = max(0.0, round(da, 2)), round(a, 2)
+    if a <= da:
+        return None
+    cart = ANTEPRIME / "pezzi"
+    cart.mkdir(parents=True, exist_ok=True)
+    f = cart / f"{bid}.{parte}.{da:.2f}-{a:.2f}.m4a"
+    if not f.exists():
+        if parte == "mix":
+            sorgente = libreria.percorso(b)
+        else:
+            stem.separa(b)
+            sorgente = stem.cartella(b) / f"{parte}.flac"
+        tmp = f.with_suffix(".tmp.m4a")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{da:.3f}", "-to", f"{a:.3f}", "-i", str(sorgente),
+                        "-ac", "1", "-c:a", "aac", "-b:a", "80k", "-movflags", "+faststart", str(tmp)],
+                       check=True, creationflags=NASCOSTO)
+        tmp.replace(f)
+    return f
+
+
 # ---------------------------------------------------------------- web
 class Gestore(BaseHTTPRequestHandler):
     def log_message(self, *a):  # niente righe per ogni richiesta
@@ -410,6 +436,10 @@ class Gestore(BaseHTTPRequestHandler):
             return self._json(dettagli(m.group(1)))
         m = re.match(r"^/api/parte/([\w\-]+)/(vocals|drums|bass|other|mix)\.m4a$", p)
         if m:
+            from urllib.parse import parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            if "da" in q and "a" in q:
+                return self._file(pezzo_leggero(m.group(1), m.group(2), float(q["da"][0]), float(q["a"][0])))
             return self._file(parte_leggera(m.group(1), m.group(2)))
         m = re.match(r"^/api/anteprima/([\w\-]+)\.m4a$", p)
         if m:

@@ -76,6 +76,7 @@ export async function apriStudio(ctx, prog) {
     salvaLocale(prog);
     disegna();
     if (msg) toast(msg, 1600);
+    if (online) setTimeout(() => prepara(), 300);
   };
   const annulla = () => { if (pos > 0) { pos--; prog = JSON.parse(storia[pos]); salvaLocale(prog); disegna(); toast('↶ Annullato', 1200); } };
   const rifai = () => { if (pos < storia.length - 1) { pos++; prog = JSON.parse(storia[pos]); salvaLocale(prog); disegna(); toast('↷ Rifatto', 1200); } };
@@ -131,34 +132,68 @@ export async function apriStudio(ctx, prog) {
   };
 
   // ---------------- ascolto sul telefono (Web Audio)
-  let ac = null, suonano = [], inizioAscolto = 0, bloccoInizio = 0, raf = 0;
+  // Si scarica solo il pezzo che serve (leggero), lo si tiene nella memoria del telefono e si parte
+  // appena è pronto il primo blocco: gli altri entrano mentre suona.
+  let ac = null, suonano = [], inizioAscolto = 0, bloccoInizio = 0, raf = 0, sessione = 0;
   const buffer = new Map();
   const audioCtx = () => (ac ??= new (window.AudioContext || window.webkitAudioContext)());
-  async function carica(brano, parte) {
-    const k = brano + '|' + parte;
+  // Su iPhone l'audio si sblocca solo con un tocco vero: lo si fa al primo tocco nello Studio,
+  // e si chiede la modalità "musica" così suona anche con l'interruttore silenzioso.
+  let sbloccato = false;
+  const sblocca = () => {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* non c'è */ }
+    const c = audioCtx();
+    if (c.state === 'suspended') c.resume().catch(() => {});
+    if (!sbloccato) {
+      const b = c.createBuffer(1, 1, 22050); const s0 = c.createBufferSource(); s0.buffer = b; s0.connect(c.destination); s0.start(0);
+      sbloccato = true;
+    }
+  };
+  const finestra = (p) => { const pz = pezzoDi(p); if (!pz) return null; return { da: Math.max(0, pz.da - 0.3), a: pz.a + 0.6 }; };
+  async function carica(brano, parte, f) {
+    const k = `${brano}|${parte}|${f.da.toFixed(2)}|${f.a.toFixed(2)}`;
     if (buffer.has(k)) return buffer.get(k);
     const pr = (async () => {
-      const res = await fetch(dj.parteUrl(brano, parte));
-      if (!res.ok) throw new Error('parte non disponibile');
-      return audioCtx().decodeAudioData(await res.arrayBuffer());
+      const url = `${dj.parteUrl(brano, parte)}&da=${f.da.toFixed(2)}&a=${f.a.toFixed(2)}`;
+      const chiave = url.replace(/[?&]k=[^&]+/, '');
+      let dati = null;
+      try { const c = await caches.open('dj-pezzi'); const r = await c.match(chiave); if (r) dati = await r.arrayBuffer(); } catch { /* niente cache */ }
+      if (!dati) {
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
+        let res;
+        try { res = await fetch(url, { signal: ctl.signal }); } finally { clearTimeout(t); }
+        if (!res.ok) throw new Error('parte non disponibile');
+        dati = await res.arrayBuffer();
+        try { const c = await caches.open('dj-pezzi'); await c.put(chiave, new Response(dati.slice(0), { headers: { 'Content-Type': 'audio/mp4' } })); } catch { /* pazienza */ }
+      }
+      return audioCtx().decodeAudioData(dati);
     })();
     buffer.set(k, pr);
     pr.catch(() => buffer.delete(k));
     return pr;
   }
+  // Appena si apre lo Studio si scaricano in sottofondo i pezzi di tutto il progetto (3 alla volta).
+  async function prepara() {
+    const lista = [];
+    prog.blocchi.forEach((b) => b.parti.forEach((p) => { const f = finestra(p); if (f) lista.push([p.brano, p.parte, f]); }));
+    let i = 0;
+    const lavora = async () => { while (i < lista.length && stillHere()) { const [b, pt, f] = lista[i++]; await carica(b, pt, f).catch(() => {}); } };
+    await Promise.all([lavora(), lavora(), lavora()]);
+  }
   function ferma() {
+    sessione++;
     suonano.forEach((s) => { try { s.stop(); } catch { /* già ferma */ } });
     suonano = [];
     cancelAnimationFrame(raf);
-    document.querySelectorAll('.st-blocco.suona, .st-parte.suona').forEach((x) => x.classList.remove('suona'));
+    document.querySelectorAll('.st-blocco.suona, .st-parte.suona, .st-parte.carica').forEach((x) => x.classList.remove('suona', 'carica'));
     const pb = document.getElementById('st-play');
-    if (pb) pb.textContent = '▶';
+    if (pb) { pb.textContent = '▶'; pb.classList.remove('carica'); }
   }
   async function suona({ daBlocco = 0, soloBlocco = null, soloParte = null } = {}) {
-    if (!online && !buffer.size) { toast('Per ascoltare le parti la prima volta serve il PC acceso'); return; }
     ferma();
+    const mia = sessione;
+    sblocca();
     const c = audioCtx();
-    if (c.state === 'suspended') await c.resume();
     const { bpm, bat } = tempo();
     const blocchi = soloBlocco ? [soloBlocco] : prog.blocchi.slice(daBlocco);
     const lavori = [];
@@ -166,16 +201,26 @@ export async function apriStudio(ctx, prog) {
     for (const bl of blocchi) {
       for (const p of bl.parti) {
         if ((p.muto && !soloParte) || (soloParte && p !== soloParte)) continue;
-        lavori.push({ bl, p, t0: t });
+        const f = finestra(p);
+        if (f) lavori.push({ bl, p, t0: t, f });
       }
       t += bl.battute * bat;
     }
     if (!lavori.length) { toast('Niente da ascoltare: aggiungi una parte'); return; }
-    toast('Preparo l\'ascolto…', 1500);
-    let pronti;
-    try { pronti = await Promise.all(lavori.map((l) => carica(l.p.brano, l.p.parte))); } catch { toast('Non riesco a scaricare le parti: il PC è acceso?'); return; }
-    const ora = c.currentTime + 0.15;
-    lavori.forEach((l, i) => {
+    const pb = document.getElementById('st-play');
+    if (pb) { pb.textContent = '⏳'; pb.classList.add('carica'); }
+    if (soloParte) document.querySelector(`[data-parte="${soloParte.id}"]`)?.classList.add('carica');
+    const promesse = lavori.map((l) => carica(l.p.brano, l.p.parte, l.f));
+    // si parte quando è pronto il primo blocco (o al massimo dopo 6 secondi)
+    const primi = lavori.filter((l) => l.t0 === 0).map((l) => promesse[lavori.indexOf(l)].catch(() => null));
+    await Promise.race([Promise.all(primi), new Promise((r) => setTimeout(r, 6000))]);
+    if (mia !== sessione) return;
+    if (c.state === 'suspended') await c.resume().catch(() => {});
+    const errori = (await Promise.all(primi)).filter((x) => !x).length;
+    if (errori === primi.length) { ferma(); toast(online ? 'Non riesco a scaricare le parti: riprova tra un attimo' : 'Il PC non risponde: è acceso? Tailscale è attivo sull\'iPhone?', 6000); return; }
+    const ora = c.currentTime + 0.12;
+    const metti = (l, buf) => {
+      if (mia !== sessione || !buf) return;
       const d = det[l.p.brano]; const pz = pezzoDi(l.p); if (!d || !pz) return;
       const r = rapporto(d.bpm, bpm);
       const q = (d.battuta / r) / bat;
@@ -186,25 +231,30 @@ export async function apriStudio(ctx, prog) {
       const eff = (l.p.effetti || []).map((e) => e.tipo).concat((l.bl.effetti || []).map((e) => e.tipo));
       for (let k = 0; k * lung < fineBl - 0.1; k++) {
         if (k && l.p.ripeti === false) break;
-        const s = c.createBufferSource();
-        s.buffer = pronti[i];
-        s.playbackRate.value = r;                         // (cambia un po' anche il tono: il remix vero no)
-        let nodo = s;
-        if (eff.includes('filtro')) { const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 0.5; nodo.connect(f); nodo = f; }
-        const g = c.createGain(); g.gain.value = vol; nodo.connect(g); g.connect(c.destination);
         const quando = ora + l.t0 + k * lung + (pz.da - tb) / r;
         const durata = Math.min((pz.a - pz.da + 0.3) / r, fineBl - k * lung - (pz.da - tb) / r);
         if (durata <= 0) continue;
-        if (eff.includes('chop')) { s.loop = true; s.loopStart = pz.da; s.loopEnd = pz.da + bat / 8 * r; }
-        s.start(Math.max(ora, quando), pz.da + Math.max(0, ora - quando) * r, durata);
-        suonano.push(s);
+        const ritardo = Math.max(0, c.currentTime + 0.03 - quando);           // pezzi arrivati tardi entrano al punto giusto
+        if (ritardo >= durata) continue;
+        const s0 = c.createBufferSource();
+        s0.buffer = buf;
+        s0.playbackRate.value = r;                         // (cambia un po' anche il tono: il remix vero no)
+        let nodo = s0;
+        if (eff.includes('filtro')) { const fl = c.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = 1400; fl.Q.value = 0.5; nodo.connect(fl); nodo = fl; }
+        const g = c.createGain(); g.gain.value = vol; nodo.connect(g); g.connect(c.destination);
+        const off = pz.da - l.f.da;                         // il pezzo scaricato parte un filo prima
+        if (eff.includes('chop')) { s0.loop = true; s0.loopStart = off; s0.loopEnd = off + bat / 8 * r; }
+        s0.start(quando + ritardo, off + ritardo * r, durata - ritardo);
+        suonano.push(s0);
       }
-    });
+    };
+    lavori.forEach((l, i) => promesse[i].then((buf) => metti(l, buf)).catch(() => {}));
     inizioAscolto = ora; bloccoInizio = soloBlocco ? prog.blocchi.indexOf(soloBlocco) : daBlocco;
-    const pb = document.getElementById('st-play'); if (pb) pb.textContent = '⏸';
-    if (soloParte) document.querySelector(`[data-parte="${soloParte.id}"]`)?.classList.add('suona');
-    const lunghezza = blocchi.reduce((s, b) => s + b.battute * bat, 0);
+    if (pb) { pb.textContent = '⏸'; pb.classList.remove('carica'); }
+    if (soloParte) { const el = document.querySelector(`[data-parte="${soloParte.id}"]`); el?.classList.remove('carica'); el?.classList.add('suona'); }
+    const lunghezza = blocchi.reduce((sum, b) => sum + b.battute * bat, 0);
     const passo = () => {
+      if (mia !== sessione) return;
       const tt = c.currentTime - inizioAscolto;
       if (tt > lunghezza + 0.3) { ferma(); return; }
       let acc = 0, idx = bloccoInizio;
@@ -451,10 +501,8 @@ export async function apriStudio(ctx, prog) {
       timer = setTimeout(async () => {
         timer = 'suona';
         const d = await dettagli(pr.dataset.brano);
-        const finta = { bl: null };
-        const blocco0 = { id: 'x', nome: 'ascolto', battute: 8, parti: [{ id: 'x', brano: pr.dataset.brano, parte: pr.dataset.prendi, pezzo: pr.dataset.prendi === 'vocals' && d.ritornello ? { voce: 'ritornello' } : d.ritornello ? { battute: [d.ritornello.inizio, d.ritornello.inizio + 8] } : null, volume: 1 }] };
+                const blocco0 = { id: 'x', nome: 'ascolto', battute: 8, parti: [{ id: 'x', brano: pr.dataset.brano, parte: pr.dataset.prendi, pezzo: pr.dataset.prendi === 'vocals' && d.ritornello ? { voce: 'ritornello' } : d.ritornello ? { battute: [d.ritornello.inizio, d.ritornello.inizio + 8] } : null, volume: 1 }] };
         suona({ soloBlocco: blocco0, soloParte: blocco0.parti[0] });
-        finta.bl = blocco0;
       }, 380);
     });
     const fine = () => { if (timer === 'suona') ferma(); clearTimeout(timer); timer = null; };
@@ -748,6 +796,9 @@ export async function apriStudio(ctx, prog) {
 
   salvaLocale(prog);
   disegna();
+  document.addEventListener('touchend', sblocca, { once: true, capture: true });
+  document.addEventListener('click', sblocca, { once: true, capture: true });
+  if (online) setTimeout(() => prepara(), 400);
   // girando il telefono la linea del tempo riparte dall'inizio
   const gira = () => { if (!stillHere()) { window.removeEventListener('orientationchange', gira); window.removeEventListener('resize', giraR); return; } window.scrollTo(0, 0); document.getElementById('st-blocchi')?.scrollTo(0, 0); };
   let ultimaOr = innerWidth > innerHeight;

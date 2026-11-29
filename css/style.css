@@ -554,3 +554,6 @@ body.no-scroll:has(.studio) #toast { bottom: auto; top: calc(env(safe-area-inset
 #st-menu .row { position: static; }
 #st-menu .row:last-child { position: sticky; bottom: -18px; }
 #st-menu .ab-scelta { background: transparent; padding: 0; }
+/* in caricamento: il pulsante e la parte "pulsano" */
+#st-play.carica, .st-parte.carica { animation: pulsa .9s ease-in-out infinite; }
+@keyframes pulsa { 50% { opacity: .45; transform: scale(.96); } }
