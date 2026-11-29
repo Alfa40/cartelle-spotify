@@ -1,14 +1,14 @@
-import * as auth from './auth.js?v=25';
-import * as api from './api.js?v=25';
-import * as folders from './folders.js?v=25';
-import * as lib from './library.js?v=25';
-import * as crit from './criteria.js?v=25';
-import * as catalog from './catalog.js?v=25';
-import * as tags from './tags.js?v=25';
-import { ICONS } from './icons.js?v=25';
-import * as dj from './dj.js?v=25';
-import * as spesa from './spesa.js?v=25';
-import * as studio from './studio.js?v=25';
+import * as auth from './auth.js?v=26';
+import * as api from './api.js?v=26';
+import * as folders from './folders.js?v=26';
+import * as lib from './library.js?v=26';
+import * as crit from './criteria.js?v=26';
+import * as catalog from './catalog.js?v=26';
+import * as tags from './tags.js?v=26';
+import { ICONS } from './icons.js?v=26';
+import * as dj from './dj.js?v=26';
+import * as spesa from './spesa.js?v=26';
+import * as studio from './studio.js?v=26';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);

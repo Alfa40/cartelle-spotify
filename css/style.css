@@ -557,3 +557,21 @@ body.no-scroll:has(.studio) #toast { bottom: auto; top: calc(env(safe-area-inset
 /* in caricamento: il pulsante e la parte "pulsano" */
 #st-play.carica, .st-parte.carica { animation: pulsa .9s ease-in-out infinite; }
 @keyframes pulsa { 50% { opacity: .45; transform: scale(.96); } }
+
+/* ---- pannelli a sezioni ed effetti ---- */
+.st-sez { margin: 8px 0; border-top: 2px solid var(--surface-2); padding-top: 4px; }
+.st-sez > summary { color: var(--text); font-weight: 800; padding: 8px 0; list-style: none; display: flex; align-items: center; gap: 8px; }
+.st-sez > summary::-webkit-details-marker { display: none; }
+.st-sez > summary::after { content: '▾'; margin-left: auto; color: var(--muted); transition: transform .2s; }
+.st-sez:not([open]) > summary::after { transform: rotate(-90deg); }
+.eff-gruppo { margin: 4px 0 8px; background: var(--surface-2); border-radius: var(--r-md); padding: 2px 12px 8px; }
+.eff-gruppo > summary { color: var(--text); font-weight: 800; font-size: .92rem; padding: 8px 0; }
+.eff-gruppo .chip { background: var(--surface); min-height: 36px; padding: 5px 11px; font-size: .88rem; }
+.eff-gruppo .chip.on { background: var(--accent-soft); }
+.eff-param { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.eff-param .eff-nome { grid-column: 1 / -1; font-weight: 800; font-size: .88rem; }
+.eff-param input[type=range] { padding: 0; background: none; border: 0; accent-color: var(--accent); }
+.eff-param b { font-size: .85rem; min-width: 52px; text-align: right; }
+.eff-div { grid-column: 1 / -1; }
+.eff-div .chip { min-height: 30px; padding: 2px 10px; }
+.st-azioni-blocco { margin-top: 10px; }

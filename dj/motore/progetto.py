@@ -195,10 +195,25 @@ class Studio:
                     q = (a["battuta"] / r) / self.bat
                     rad_blocco = [dv["radici"][min(len(dv["radici"]) - 1, pz["inizio"] + int((i % max(1, round(pz["battute"] * q))) / q))]
                                   if dv["radici"] else None for i in range(n)]
-                seg = self._metti(blocco, y, a, r, pz, n, pt)
+                # dove suona nel blocco: entra dopo "entra" battute, dura "per" battute, spostata di "sposta" quarti
+                entra = max(0.0, float(pt.get("entra", 0) or 0))
+                per = float(pt.get("per") or 0) or (n - entra)
+                if entra >= n:
+                    continue
+                traccia = np.zeros_like(blocco)
+                fin = min(n, entra + per)
+                self._metti(traccia, y, a, r, pz, fin - entra, pt, inizio_s=entra * self.bat)
+                sposta = float(pt.get("sposta", 0) or 0) * self.bat / 4
+                if sposta:
+                    traccia = np.roll(traccia, _s(sposta), axis=1)
+                traccia = self._effetti(traccia, pt.get("effetti", []), zona=(entra * self.bat, fin * self.bat))
+                if pt.get("pan"):
+                    traccia = fx.panning(traccia, float(pt["pan"]))
+                fx.metti(blocco, traccia, 0, float(pt.get("volume", 1.0)))
             radici += rad_blocco or [None] * n
-            blocco = self._effetti(blocco[:, :_s(n * self.bat)], bl.get("effetti", []))
-            fx.metti(out, blocco, _s(inizio * self.bat))
+            blocco = self._effetti(blocco, bl.get("effetti", []), zona=(0, n * self.bat))
+            blocco = self._suoni_e_transizione(blocco, bl, n)
+            fx.metti(out, blocco, _s(inizio * self.bat), float(bl.get("volume", 1.0)))
             inizio += n
         if self.prog.get("stile"):
             ultimo = None
@@ -224,7 +239,7 @@ class Studio:
         out = fx.dissolvi(out[:, :_s(tot * self.bat)], out_s=min(2 * self.bat, tot * self.bat / 4))
         return fx.finalizza(out, float(self.prog.get("volume_rms_db", -14))) if finalizza else out
 
-    def _metti(self, blocco, y, a, r, pz, n, pt):
+    def _metti(self, blocco, y, a, r, pz, n, pt, inizio_s: float = 0.0):
         """Il primo battito del pezzo cade sul primo battito del blocco; si ripete se serve; la voce si taglia a fine frase."""
         bo = a["battuta"]
         q = (bo / r) / self.bat
@@ -233,7 +248,7 @@ class Studio:
         lung = pz["battute"] * q * self.bat
         fine_s = n * self.bat
         fini = pz.get("fini") or []
-        vol = float(pt.get("volume", 1.0))
+        vol = 1.0
         effetti = pt.get("effetti", [])
         if any(e.get("tipo") == "chop" for e in effetti):
             p0 = _s(max(pz["da"], t_batt) / r)
@@ -241,7 +256,7 @@ class Studio:
             if pezzetto.shape[1]:
                 giro = np.concatenate([pezzetto] * 8 + [np.zeros_like(pezzetto)] * 8, axis=1)
                 pieno = np.concatenate([giro] * (_s(fine_s) // giro.shape[1] + 1), axis=1)
-                fx.metti(blocco, fx.adatta(pieno, _s(fine_s)), 0, vol)
+                fx.metti(blocco, fx.adatta(pieno, _s(fine_s)), _s(inizio_s), vol)
             return
         copia = 0
         while True:
@@ -259,28 +274,131 @@ class Studio:
             if not seg.shape[1]:
                 break
             seg = fx.dissolvi(seg, 0.01, 0.05 if not fini else 0.15)
-            seg = self._effetti(seg, effetti)
-            fx.metti(blocco, seg, _s(base_s + (da - t_batt) / r), vol)
+            fx.metti(blocco, seg, _s(inizio_s + base_s + (da - t_batt) / r), vol)
             copia += 1
             if fini and len(ok) < len(fini):
                 break
 
-    def _effetti(self, x, effetti):
+    def _effetti(self, x, effetti, zona=(0.0, None)):
+        """Effetti su una parte o su un blocco. "quanto" va da 0 a 1 (intensità), di solito 0.5."""
+        z0, z1 = _s(zona[0]), _s(zona[1]) if zona[1] else x.shape[1]
+        battito = self.bat / 4
+        DIV = {"1/4": 1.0, "1/8": 0.5, "3/16": 0.75, "1/16": 0.25, "1/2": 2.0}
         for e in effetti or []:
             t = e.get("tipo")
+            q = float(e.get("quanto", 0.5))
+            dv = DIV.get(e.get("divisione", ""), None)
             if t == "filtro":
                 x = fx.catena(x, fx.HighpassFilter(float(e.get("basso", 400))), fx.LowpassFilter(float(e.get("alto", 5000))))
-            elif t == "sweep":
-                x = fx.filtro_sweep(x, float(e.get("da", 400)), float(e.get("a", 16000)))
+            elif t == "passabasso":
+                x = fx.catena(x, fx.LowpassFilter(8000 * (0.04 ** q)))
+            elif t == "passaalto":
+                x = fx.catena(x, fx.HighpassFilter(100 * (30 ** q)))
+            elif t == "radio":
+                x = fx.catena(x, fx.HighpassFilter(500 + 400 * q), fx.LowpassFilter(3600 - 1200 * q), fx.Distortion(drive_db=4 + 8 * q), fx.Gain(-4))
+            elif t in ("sweep", "sweep_su"):
+                x[:, z0:z1] = fx.filtro_sweep(x[:, z0:z1], float(e.get("da", 300)), float(e.get("a", 16000)))
+            elif t == "sweep_giu":
+                x[:, z0:z1] = fx.filtro_sweep(x[:, z0:z1], 16000, 300)
             elif t == "riverbero":
-                x = fx.riverbero(x, float(e.get("quanto", 0.3)), 0.8)
+                x = fx.catena(x, fx.Reverb(room_size=0.5 + 0.45 * q, damping=0.5, wet_level=0.12 + 0.45 * q, dry_level=1.0, width=1.0))
+            elif t == "coda_riverbero":
+                a0 = max(z0, z1 - _s(battito))
+                coda = fx.catena(x[:, a0:z1], fx.Reverb(room_size=0.95, wet_level=0.8, dry_level=0.6))
+                x[:, a0:z1] = 0
+                fx.metti(x, fx.catena(np.concatenate([coda, np.zeros((2, _s(4 * battito)), dtype=np.float32)], axis=1),
+                                      fx.Reverb(room_size=0.95, wet_level=0.9, dry_level=0.0)), a0, 0.7 + 0.4 * q)
             elif t == "eco":
-                x = fx.catena(x, fx.Delay(delay_seconds=self.bat / 4 * float(e.get("battiti", 0.75)), feedback=0.45, mix=0.35))
+                x = fx.catena(x, fx.Delay(delay_seconds=battito * (dv or float(e.get("battiti", 0.75))),
+                                          feedback=0.25 + 0.5 * q, mix=0.2 + 0.35 * q))
+            elif t in ("gate", "chop"):
+                x[:, z0:z1] = fx.gate(x[:, z0:z1], battito * (dv or 0.25), 0.5 + 0.5 * q)
+            elif t == "roll":
+                k = max(1, int(round(1 + 3 * q)))
+                a0 = max(z0, z1 - _s(k * battito))
+                pezzo = x[:, a0:a0 + _s(battito / 4)]
+                if pezzo.shape[1]:
+                    x[:, a0:z1] = fx.adatta(fx.stutter(pezzo, battito / 4, 4 * k + 1), z1 - a0)
+            elif t in ("pompa", "sidechain"):
+                x = fx.pompa(x, battito, q)
+            elif t == "stop_nastro":
+                a0 = max(z0, z1 - _s(battito * (1 + 3 * q)))
+                x[:, a0:z1] = fx.stop_nastro(x[:, a0:z1])
+            elif t == "avvio_nastro":
+                a1 = min(z1, z0 + _s(battito * (1 + 3 * q)))
+                x[:, z0:a1] = fx.avvio_nastro(x[:, z0:a1])
+            elif t == "reverse":
+                x[:, z0:z1] = x[:, z0:z1][:, ::-1]
+            elif t == "distorsione":
+                x = fx.catena(x, fx.Distortion(drive_db=6 + 24 * q), fx.Gain(-(3 + 9 * q)))
+            elif t == "lofi":
+                from pedalboard import Bitcrush, Resample
+                x = fx.catena(x, Bitcrush(bit_depth=12 - 7 * q), Resample(target_sample_rate=22050 - 14000 * q), fx.LowpassFilter(9000 - 5000 * q))
+            elif t == "phaser":
+                from pedalboard import Phaser
+                x = fx.catena(x, Phaser(rate_hz=0.4 + 0.8 * q, depth=0.3 + 0.6 * q, mix=0.5))
+            elif t == "chorus":
+                from pedalboard import Chorus
+                x = fx.catena(x, Chorus(rate_hz=0.8, depth=0.2 + 0.5 * q, mix=0.5))
+            elif t == "bassi":
+                x = fx.catena(x, fx.LowShelfFilter(cutoff_frequency_hz=120, gain_db=float(e.get("valore", 6))))
+            elif t == "acuti":
+                from pedalboard import HighShelfFilter
+                x = fx.catena(x, HighShelfFilter(cutoff_frequency_hz=6000, gain_db=float(e.get("valore", 4))))
+            elif t == "autopan":
+                x = fx.autopan(x, self.bat / 2, 0.3 + 0.6 * q)
+            elif t == "mezzo_tempo":
+                y = fx.stira(x[:, z0:z1], 0.5)
+                x[:, z0:z1] = fx.adatta(y, z1 - z0)
+            elif t == "velocita":
+                y = fx.velocita_nastro(x[:, z0:z1], float(e.get("fattore", 1.25)))
+                x[:, z0:z1] = fx.adatta(y, z1 - z0)
+            elif t == "tono" and e.get("blocco"):
+                x = fx.stira(x, 1.0, float(e.get("semitoni", 0)))
             elif t == "volume":
                 x = x * float(e.get("valore", 1.0))
             elif t == "dissolvenza":
-                x = fx.dissolvi(x, float(e.get("entrata", 0)), float(e.get("uscita", 0)))
-        return x
+                ent = float(e.get("entrata_battute", 0)) * self.bat or float(e.get("entrata", 0))
+                usc = float(e.get("uscita_battute", 0)) * self.bat or float(e.get("uscita", 0))
+                if ent:
+                    m = min(_s(ent), z1 - z0)
+                    x[:, z0:z0 + m] *= np.linspace(0, 1, m)[None, :]
+                if usc:
+                    m = min(_s(usc), z1 - z0)
+                    x[:, z1 - m:z1] *= np.linspace(1, 0, m)[None, :]
+                    x[:, z1:] = 0
+        return x.astype(np.float32)
+
+    def _suoni_e_transizione(self, blocco, bl, n):
+        """Suoni speciali del blocco (riser, impatto, sirena, tromba) e passaggio verso il blocco dopo."""
+        fine = _s(n * self.bat)
+        for so in bl.get("suoni", []) or []:
+            t, dove = so.get("tipo"), so.get("dove", "inizio")
+            vol = float(so.get("volume", 0.6))
+            if t == "riser":
+                lung = min(n, 4) * self.bat
+                fx.metti(blocco, fx.catena(suoni.riser(lung), fx.LowpassFilter(8000)), fine - _s(lung) if dove == "fine" else 0, vol)
+            elif t == "impatto":
+                fx.metti(blocco, suoni.impatto(), fine if dove == "fine" else 0, vol)
+            elif t == "sirena":
+                fx.metti(blocco, fx.catena(suoni.sirena(2 * self.bat), fx.LowpassFilter(3500)), fine - _s(2 * self.bat) if dove == "fine" else 0, vol * 0.8)
+            elif t == "tromba":
+                fx.metti(blocco, fx.catena(suoni.tromba(), fx.LowpassFilter(4000)), fine - _s(self.bat) if dove == "fine" else 0, vol * 0.8)
+        tr = bl.get("transizione")
+        if tr and tr != "nessuna":
+            eff = {"stop": [{"tipo": "stop_nastro", "quanto": 0.3}], "roll": [{"tipo": "roll", "quanto": 0.4}],
+                   "riverbero": [{"tipo": "coda_riverbero", "quanto": 0.6}], "filtro": []}.get(tr, [])
+            if tr == "eco":
+                a0 = max(0, fine - _s(self.bat))
+                coda = blocco[:, a0:fine].copy()
+                blocco[:, a0:fine] *= np.linspace(1, 0.2, fine - a0)[None, :]
+                fx.metti(blocco, fx.eco_finale(coda, self.bat / 4)[:, coda.shape[1] // 2:], a0 + (fine - a0) // 2, 0.7)
+            elif tr == "filtro":
+                a0 = max(0, fine - _s(2 * self.bat))
+                blocco[:, a0:fine] = fx.filtro_sweep(blocco[:, a0:fine], 16000, 400)
+            else:
+                blocco = self._effetti(blocco, eff, zona=(0, n * self.bat))
+        return blocco
 
 
 def rendi(prog: dict) -> np.ndarray:

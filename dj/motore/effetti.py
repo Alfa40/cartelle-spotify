@@ -178,3 +178,52 @@ def eq_come(x: np.ndarray, riferimento: np.ndarray, quanto: float = 0.7, max_db:
     h = firwin2(2049, frq, guad)
     y = np.vstack([fftconvolve(c, h, mode="same") for c in stereo(x)])
     return y.astype(np.float32)
+
+
+# ---------------------------------------------------------------- effetti in più per lo Studio
+def avvio_nastro(x: np.ndarray) -> np.ndarray:
+    """Il contrario dello stop: il giradischi parte da fermo e prende velocità."""
+    x = stereo(x)
+    n = x.shape[1]
+    vel = np.linspace(0.05, 1.0, n) ** 1.5
+    pos = np.cumsum(vel)
+    pos = pos * (n - 2) / pos[-1] if pos[-1] > 0 else pos
+    i = np.clip(pos.astype(int), 0, n - 2)
+    fr = pos - i
+    return (x[:, i] * (1 - fr) + x[:, i + 1] * fr).astype(np.float32)
+
+
+def gate(x: np.ndarray, passo_s: float, quanto: float = 0.5) -> np.ndarray:
+    """Volume a scatti a tempo (trance gate): acceso/spento ogni "passo"."""
+    x = stereo(x)
+    n = x.shape[1]
+    t = np.arange(n) / SR
+    onda = ((t / passo_s) % 1.0) < 0.5
+    morbido = np.convolve(onda.astype(np.float32), np.ones(64) / 64, mode="same")
+    g = 1 - quanto * (1 - morbido)
+    return (x * g[None, :]).astype(np.float32)
+
+
+def pompa(x: np.ndarray, battito_s: float, quanto: float = 0.5) -> np.ndarray:
+    """Effetto "sidechain": il volume si abbassa su ogni battito e risale (pompa)."""
+    x = stereo(x)
+    t = (np.arange(x.shape[1]) / SR) % battito_s
+    g = 1 - (0.3 + 0.6 * quanto) * np.exp(-t / (0.08 + 0.1 * quanto))
+    return (x * g[None, :]).astype(np.float32)
+
+
+def panning(x: np.ndarray, valore: float) -> np.ndarray:
+    """-1 = tutto a sinistra, 0 = al centro, 1 = tutto a destra."""
+    x = stereo(x)
+    a = (np.clip(valore, -1, 1) + 1) * np.pi / 4
+    m = x.mean(axis=0)
+    return np.vstack([m * np.cos(a) * 1.414, m * np.sin(a) * 1.414]).astype(np.float32) * 0.5 + x * 0.5 * (1 - abs(valore))
+
+
+def autopan(x: np.ndarray, periodo_s: float, quanto: float = 0.6) -> np.ndarray:
+    x = stereo(x)
+    t = np.arange(x.shape[1]) / SR
+    p = np.sin(2 * np.pi * t / periodo_s) * quanto
+    a = (p + 1) * np.pi / 4
+    m = x.mean(axis=0)
+    return np.vstack([m * np.cos(a), m * np.sin(a)]).astype(np.float32) * 1.414
