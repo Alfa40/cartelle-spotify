@@ -1,13 +1,14 @@
-import * as auth from './auth.js?v=17';
-import * as api from './api.js?v=17';
-import * as folders from './folders.js?v=17';
-import * as lib from './library.js?v=17';
-import * as crit from './criteria.js?v=17';
-import * as catalog from './catalog.js?v=17';
-import * as tags from './tags.js?v=17';
-import { ICONS } from './icons.js?v=17';
-import * as dj from './dj.js?v=17';
-import * as spesa from './spesa.js?v=17';
+import * as auth from './auth.js?v=21';
+import * as api from './api.js?v=21';
+import * as folders from './folders.js?v=21';
+import * as lib from './library.js?v=21';
+import * as crit from './criteria.js?v=21';
+import * as catalog from './catalog.js?v=21';
+import * as tags from './tags.js?v=21';
+import { ICONS } from './icons.js?v=21';
+import * as dj from './dj.js?v=21';
+import * as spesa from './spesa.js?v=21';
+import * as studio from './studio.js?v=21';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1099,6 +1100,7 @@ async function showRemix() {
       <p class="muted small-text">Scegli cosa fare e su quale brano: il PC di casa prepara il remix e lo trovi qui sotto.</p>
     </section>
     <section class="card" id="dj-new"></section>
+    <section class="card" id="dj-studio"></section>
     <section class="card" id="dj-wait" hidden></section>
     <section class="card" id="dj-list"></section>
     <section class="card">
@@ -1142,7 +1144,7 @@ async function showRemix() {
     box.innerHTML = `<h3>Richieste</h3><ul class="list">${list.map((a) => {
       const [ico, txt] = STATI[a.stato] || ['•', a.stato];
       return `<li><div class="cover folder-ico" style="--h:${hue(a.preset)}">${ico}</div>
-        <div class="txt"><span class="name">${esc(presetOf(a.preset).nome)} · ${esc(nomeBrano(a.brano))}${a.con ? ' × ' + esc(nomeBrano(a.con)) : ''}</span>
+        <div class="txt"><span class="name">${a.progetto_dati ? `🎚️ Studio · ${esc(a.progetto_dati.nome || 'mix')}` : `${esc(presetOf(a.preset).nome)} · ${esc(nomeBrano(a.brano))}${a.con ? ' × ' + esc(nomeBrano(a.con)) : ''}`}</span>
         <span class="muted small-text">${esc(txt)}${a.messaggio ? ' — ' + esc(a.messaggio) : ''}</span></div>
         ${['fatto', 'manca', 'errore'].includes(a.stato) ? `<button class="link" data-dismiss="${esc(a.id)}" aria-label="Togli">✕</button>` : ''}</li>`;
     }).join('')}</ul>`;
@@ -1159,6 +1161,7 @@ async function showRemix() {
           <div class="txt"><span class="name">${esc(v.titolo)}</span>
             <span class="muted small-text">${durata(v.durata)} · ${saved.has(v.file) ? '📱 sul telefono' : online ? 'sul PC' : 'sul PC (spento)'}</span>
             ${v.spiegazione ? `<span class="muted small-text dj-note">💬 ${esc(v.spiegazione)}</span>` : ''}</div>
+          ${v.progetto ? `<button class="round st-apri" data-apri-prog="${esc(v.progetto)}" aria-label="Apri nello Studio">🎚️</button>` : ''}
           <button class="play" data-play-file="${esc(v.file)}" aria-label="Ascolta">▶</button>
         </li>`).join('')}</ul>`;
   };
@@ -1169,7 +1172,15 @@ async function showRemix() {
     el.className = `pill ${online ? 'on' : ''}`;
   };
 
-  const drawAll = () => { drawPc(); drawNew(); drawWait(); drawList(); };
+  const drawStudio = () => {
+    const pr = studio.progettiSalvati();
+    document.getElementById('dj-studio').innerHTML = `
+      <div class="card-head"><h3>🎚️ Studio</h3><button class="small" data-nuovo-mix>+ Nuovo mix</button></div>
+      <p class="muted small-text">Mixa a mano più canzoni a blocchi: scegli le parti (voce, batteria, basso…), ascoltale, spostale e aggiungi effetti.</p>
+      ${pr.length ? `<ul class="list">${pr.slice(0, 8).map((x) => `<li class="tap" data-apri-prog="${esc(x.id)}"><div class="cover folder-ico" style="--h:${hue(x.nome)}">🎚️</div>
+        <div class="txt"><span class="name">${esc(x.nome)}</span><span class="muted small-text">${x.prog.blocchi.length} blocchi${x.versioni?.length ? ` · ${x.versioni.length} ${x.versioni.length === 1 ? 'versione creata' : 'versioni create'}` : ''}</span></div></li>`).join('')}</ul>` : ''}`;
+  };
+  const drawAll = () => { drawPc(); drawNew(); drawStudio(); drawWait(); drawList(); };
 
   const suonaRemix = async (file) => {
     const v = dj.cached.remix().find((x) => x.file === file);
@@ -1366,6 +1377,9 @@ async function showRemix() {
       } catch (e) { toast(`Non sono riuscito a mandarla: ${e.message}`, 6000); btn.disabled = false; }
       return;
     }
+    if (t.closest('[data-nuovo-mix]')) { nuovoMix(); return; }
+    const ap = t.closest('[data-apri-prog]');
+    if (ap) { location.hash = `#/studio/${ap.dataset.apriProg}`; return; }
     const d = t.closest('[data-dismiss]');
     if (d) { dj.dismiss(d.dataset.dismiss); drawWait(); return; }
     const pf = t.closest('[data-play-file]') || t.closest('li[data-file]');
@@ -1389,6 +1403,69 @@ async function showRemix() {
     setTimeout(poll, busy ? 5000 : 20000);
   };
   poll();
+}
+
+// ---------- Studio (editor a blocchi) ----------
+const RITMI = { drill: [138, 146], trap: [130, 150], reggaeton: [88, 100], afrohouse: [118, 126], jerseyclub: [135, 145], techno: [124, 135], house: [120, 128] };
+const NOMI_STILE = { drill: 'Drill', trap: 'Trap', reggaeton: 'Reggaeton', afrohouse: 'Afro house', jerseyclub: 'Jersey club', techno: 'Techno', house: 'House' };
+const ctxStudio = () => ({ app, esc, toast, sheet, askName, confirmSheet, dj, api, hue, ritmi: RITMI, nomeStile: (g) => NOMI_STILE[g] || g });
+
+async function showStudio(id) {
+  btnLogout.hidden = true;
+  if (!dj.configured()) { location.hash = '#/remix'; return; }
+  app.innerHTML = '<p class="muted center">Apro lo Studio…</p>';
+  let prog = studio.progettiSalvati().find((x) => x.id === id)?.prog;
+  const appena = JSON.parse(localStorage.getItem('sp_studio_nuovo') || 'null');
+  if (!prog && appena?.id === id) { prog = appena; localStorage.removeItem('sp_studio_nuovo'); }
+  if (!prog) {
+    try { prog = await dj.caricaProgetto(id); } catch { app.innerHTML = '<section class="card"><p class="error">Non trovo questo progetto: per aprire un remix nello Studio serve il PC acceso.</p><button class="primary" onclick="location.hash=\'#/remix\'">Indietro</button></section>'; return; }
+  }
+  if (location.hash !== `#/studio/${id}`) return;
+  studio.apriStudio(ctxStudio(), prog);
+}
+
+// Nuovo mix: bozza del DJ AI (scegli canzoni e stile) oppure da zero.
+async function nuovoMix() {
+  const scelti = [];
+  let stile = null;
+  const s = sheet('<div id="nm"></div>');
+  const box = s.el.querySelector('#nm');
+  const dis = () => {
+    box.innerHTML = `<h3>🎚️ Nuovo mix</h3>
+      <p class="muted small-text">Scegli le canzoni nell'ordine: dalla prima prendo la voce, dalle altre batteria, basso e resto. Poi cambi tutto come vuoi.</p>
+      <div class="chips nm-brani">${dj.cached.brani().map((b) => { const i = scelti.indexOf(b.id); return `<button class="chip ${i >= 0 ? 'on' : ''}" data-nb="${esc(b.id)}">${i >= 0 ? `${i + 1}. ` : ''}${esc(b.titolo)}</button>`; }).join('')}</div>
+      <h4>Base del DJ AI (facoltativa)</h4><div class="chips"><button class="chip ${!stile ? 'on' : ''}" data-ns="">Nessuna</button>
+        ${Object.keys(RITMI).map((g) => `<button class="chip ${stile === g ? 'on' : ''}" data-ns="${g}">${NOMI_STILE[g]}</button>`).join('')}</div>
+      <textarea id="nm-nota" rows="2" placeholder="Idee per Claude (facoltativo): es. drop lungo, voce a raffica nella salita"></textarea>
+      <div class="row"><button class="ghost" data-nm="zero">Da zero</button><button class="primary" data-nm="bozza" ${scelti.length ? '' : 'disabled'}>✨ Fammi una bozza</button></div>`;
+  };
+  dis();
+  box.addEventListener('click', async (ev) => {
+    const nb = ev.target.closest('[data-nb]');
+    if (nb) { const id = nb.dataset.nb; const i = scelti.indexOf(id); i >= 0 ? scelti.splice(i, 1) : scelti.push(id); const nota = box.querySelector('#nm-nota').value; dis(); box.querySelector('#nm-nota').value = nota; return; }
+    const ns = ev.target.closest('[data-ns]');
+    if (ns) { stile = ns.dataset.ns || null; const nota = box.querySelector('#nm-nota').value; dis(); box.querySelector('#nm-nota').value = nota; return; }
+    const a = ev.target.closest('[data-nm]')?.dataset.nm;
+    if (!a) return;
+    if (a === 'zero') { const p = studio.progettoVuoto(); s.close(); location.hash = `#/studio/${p.id}`; localStorage.setItem('sp_studio_nuovo', JSON.stringify(p)); return; }
+    const nota = box.querySelector('#nm-nota').value.trim();
+    ev.target.closest('button').disabled = true;
+    toast('Preparo la bozza…', 20000);
+    try {
+      const det = {};
+      for (const id of scelti) det[id] = await dj.dettagliBrano(id);
+      let p = studio.bozza(scelti, det, stile);
+      if (nota) {
+        toast('✨ Claude sistema la bozza…', 60000);
+        const r = await dj.claudeProgetto(p, nota);
+        p = { ...r.progetto, id: p.id };
+        toast('✨ ' + (r.spiegazione || 'Bozza pronta'), 7000);
+      }
+      localStorage.setItem('sp_studio_nuovo', JSON.stringify(p));
+      s.close();
+      location.hash = `#/studio/${p.id}`;
+    } catch (e) { toast('Non riesco a fare la bozza: il PC è acceso? (' + e.message + ')', 6000); ev.target.closest('button').disabled = false; }
+  });
 }
 
 // ---------- Lista della spesa ----------
@@ -1711,6 +1788,7 @@ function route() {
   else if (h === '#/catalogo') showCatalog();
   else if (h === '#/remix') showRemix();
   else if (h === '#/spesa') showSpesa();
+  else if ((m = h.match(/^#\/studio\/([\w]+)$/))) showStudio(m[1]);
   else showHome();
 }
 

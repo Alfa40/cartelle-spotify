@@ -22,7 +22,7 @@ from urllib.parse import unquote, urlparse
 if sys.stdout:  # con pythonw (senza finestra) non c'è uscita
     sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).parent))
-from motore import libreria, preset as presets, rendi  # noqa: E402
+from motore import libreria, preset as presets, progetto as progetti, rendi  # noqa: E402
 from motore.percorsi import ANALISI, DATI, REMIX  # noqa: E402
 
 PORTA = 8790
@@ -67,6 +67,9 @@ def aggiungi(req: dict, origine: str) -> dict:
         x = {"id": rid, "preset": req.get("preset"), "brano": req.get("brano"), "con": req.get("con"),
              "nota": req.get("nota", ""), "stato": "in coda", "origine": origine,
              "ricevuta": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        if isinstance(req.get("progetto_dati"), dict):
+            x["progetto"] = progetti.salva(dict(req["progetto_dati"]))
+            x["preset"] = "studio"
         tutte.append(x)
         scrivi(tutte)
     log(f"Nuova richiesta {rid} ({origine}): {x['preset']} {x['brano']}")
@@ -114,6 +117,22 @@ def _trova(b: dict | str | None) -> dict | None:
 
 
 def esegui(x: dict) -> None:
+    if x.get("progetto"):
+        aggiorna(x["id"], stato="in lavorazione")
+        cmd = f'"{PYTHON}" -W ignore "{DJ}" progetto {x["progetto"]}'
+        t = time.time()
+        r = subprocess.run(["node", CODA, "--ram=8", "--gruppo=gpu", "--", cmd], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", creationflags=NASCOSTO)
+        fatto = re.search(r"dati/remix/(\S+\.m4a)", r.stdout or "")
+        if r.returncode == 0 and fatto:
+            rem = next((v for v in rendi.leggi_indice() if v["file"] == fatto.group(1)), None)
+            aggiorna(x["id"], stato="fatto", remix=rem["id"] if rem else None, secondi=round(time.time() - t))
+            log(f"Progetto {x['progetto']} fatto in {time.time() - t:.0f} s")
+        else:
+            err = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or ["errore sconosciuto"]
+            aggiorna(x["id"], stato="errore", messaggio=err[0][:300])
+            log(f"Progetto {x['progetto']} errore: {err[0][:300]}")
+        return
     b = _trova(x["brano"])
     con = _trova(x["con"]) if x.get("con") else None
     mancano = [d for d, v in ((x["brano"], b), (x.get("con"), con)) if d and v is None]
@@ -252,6 +271,41 @@ def anteprima(b: dict) -> Path:
     return f
 
 
+def dettagli(bid: str) -> dict:
+    """Quello che serve allo Studio per un brano: tempo, battute, ritornello, strofe, testo."""
+    from motore import analisi, voce
+    b = next((x for x in libreria.leggi_indice() if x["id"] == bid), None)
+    if not b:
+        return {"errore": "non trovato"}
+    a = analisi.analizza(b)
+    out = {k: a.get(k) for k in ("bpm", "battuta", "primo_tempo", "battute", "durata", "tonica", "minore", "nota", "camelot")}
+    out.update(id=bid, titolo=b["titolo"], artista=b["artista"], genere=b.get("genere_tuo") or b.get("genere", ""))
+    try:
+        dv = voce.analizza_voce(b, a)
+        out.update(ritornello=dv.get("ritornello"), strofe=dv.get("strofe", []), righe=dv.get("righe", [])[:200])
+    except Exception as e:
+        out.update(ritornello=None, strofe=[], righe=[], errore_voce=str(e)[:120])
+    return out
+
+
+def parte_leggera(bid: str, parte: str) -> Path | None:
+    """Parte separata (voce, batteria, basso, resto) in versione leggera per ascoltarla sul telefono."""
+    from motore import stem
+    b = next((x for x in libreria.leggi_indice() if x["id"] == bid), None)
+    if not b:
+        return None
+    if parte == "mix":
+        return anteprima(b)
+    cart = ANTEPRIME / "parti"
+    cart.mkdir(parents=True, exist_ok=True)
+    f = cart / f"{bid}.{parte}.m4a"
+    if not f.exists():
+        stem.separa(b)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(stem.cartella(b) / f"{parte}.flac"), "-ac", "2",
+                        "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(f)], check=True, creationflags=NASCOSTO)
+    return f
+
+
 # ---------------------------------------------------------------- web
 class Gestore(BaseHTTPRequestHandler):
     def log_message(self, *a):  # niente righe per ogni richiesta
@@ -337,6 +391,18 @@ class Gestore(BaseHTTPRequestHandler):
         m = re.match(r"^/api/audio/([\w\-]+\.m4a)$", p)
         if m:
             return self._file(REMIX / unquote(m.group(1)))
+        m = re.match(r"^/api/progetto/([\w\-]+)$", p)
+        if m:
+            try:
+                return self._json(progetti.carica(m.group(1)))
+            except FileNotFoundError:
+                return self._json({"errore": "progetto non trovato"}, 404)
+        m = re.match(r"^/api/brano/([\w\-]+)/dettagli$", p)
+        if m:
+            return self._json(dettagli(m.group(1)))
+        m = re.match(r"^/api/parte/([\w\-]+)/(vocals|drums|bass|other|mix)\.m4a$", p)
+        if m:
+            return self._file(parte_leggera(m.group(1), m.group(2)))
         m = re.match(r"^/api/anteprima/([\w\-]+)\.m4a$", p)
         if m:
             b = next((x for x in libreria.leggi_indice() if x["id"] == m.group(1)), None)
@@ -392,6 +458,15 @@ class Gestore(BaseHTTPRequestHandler):
             b["genere_tuo"] = str(corpo.get("genere", ""))[:80]
             libreria._salva_indice(brani)
             return self._json({"ok": True})
+        if p == "/api/progetto":
+            pr = corpo.get("progetto")
+            if not isinstance(pr, dict) or not pr.get("blocchi"):
+                return self._json({"errore": "progetto non valido"}, 400)
+            return self._json({"id": progetti.salva(dict(pr))})
+        if p == "/api/progetto/claude":
+            from motore import claude_dj
+            nuovo, spieg = claude_dj.interpreta_progetto(str(corpo.get("nota", "")), corpo.get("progetto") or {})
+            return self._json({"progetto": nuovo, "spiegazione": spieg})
         if p == "/api/richiesta":
             if not corpo.get("preset") or not corpo.get("brano"):
                 return self._json({"errore": "servono preset e brano"}, 400)

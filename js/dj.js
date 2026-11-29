@@ -143,3 +143,12 @@ export async function setGenere(id, genere) {
   await pc(`/api/brano/${encodeURIComponent(id)}/genere`, { method: 'POST', body: { genere } });
   write(K.brani, cached.brani().map((b) => (b.id === id ? { ...b, genere } : b)));
 }
+
+// ---------- Studio ----------
+export const dettagliBrano = (id) => pc(`/api/brano/${encodeURIComponent(id)}/dettagli`, { timeout: 30000 });
+export function parteUrl(brano, parte) {
+  const cfg = read(K.cfg, null);
+  return cfg ? `${cfg.pc}/api/parte/${encodeURIComponent(brano)}/${parte}.m4a?k=${encodeURIComponent(cfg.chiave)}` : '';
+}
+export const caricaProgetto = (id) => pc(`/api/progetto/${encodeURIComponent(id)}`, { timeout: 15000 });
+export const claudeProgetto = (progetto, nota) => pc('/api/progetto/claude', { method: 'POST', body: { progetto, nota }, timeout: 240000 });

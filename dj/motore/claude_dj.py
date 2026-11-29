@@ -76,3 +76,59 @@ def interpreta(nota: str, p: dict, b: dict, con: dict | None = None) -> tuple[di
         return modifiche, risposta.get("spiegazione", "")
     except Exception as e:
         return {}, f"Non sono riuscito a leggere le indicazioni ({str(e)[:80]}): remix fatto col preset normale."
+
+
+ISTRUZIONI_STUDIO = """Sei il DJ che aiuta l'utente nello Studio, un editor a blocchi per mix personali (uso privato).
+Ti do il progetto attuale (JSON), i brani della libreria e le indicazioni dell'utente.
+Modifica il progetto come chiede l'utente e rispondi SOLO con un oggetto JSON, senza altro testo, così:
+{"progetto": {...progetto completo modificato...}, "spiegazione": "una o due frasi semplici in italiano su cosa hai cambiato"}
+
+Regole del formato del progetto:
+- "blocchi": elenco in ordine. Ogni blocco: {"id", "nome", "battute" (numero, meglio multiplo di 4),
+  "base": "intro"|"pieno"|"pausa"|"build"|"silenzio" (conta solo se c'è uno "stile"), "vol_base" (0-1.2),
+  "effetti": [...], "parti": [...]}
+- Ogni parte: {"id", "brano": id della libreria, "parte": "vocals"|"drums"|"bass"|"other"|"mix",
+  "pezzo": {"voce": "ritornello"|"strofa1"|"strofa2"|...} oppure {"battute": [inizio, fine]} (battute del brano originale)
+           oppure {"da": secondi, "a": secondi} (tempo del brano originale), "volume" (0-1.5), "muto": bool,
+  "ripeti": bool, "effetti": [...]}
+- Effetti (su blocchi o parti): {"tipo": "filtro"} | {"tipo": "sweep"} | {"tipo": "eco"} | {"tipo": "riverbero", "quanto": 0-0.6}
+  | {"tipo": "chop"} | {"tipo": "tono", "semitoni": -12..12} | {"tipo": "volume", "valore": 0-1.5} | {"tipo": "dissolvenza", "entrata": sec, "uscita": sec}
+- "stile": null oppure uno tra %(generi)s (base del DJ AI sotto tutti i blocchi). "bpm": numero o null (automatico).
+- "tonalita": {"modo": "auto"} | {"modo": "guida", "guida": id brano} | {"modo": "fissa", "tonica": 0-11, "minore": bool}.
+- Tieni gli "id" dei blocchi e delle parti che non cambi; per quelli nuovi inventa id brevi e unici.
+- Usa solo brani della libreria qui sotto. Se una richiesta non si può fare, lascia il progetto com'è e spiegalo.
+"""
+
+
+def interpreta_progetto(nota: str, prog: dict) -> tuple[dict, str]:
+    """Claude modifica un progetto dello Studio secondo le indicazioni. Restituisce (progetto, spiegazione)."""
+    from . import libreria
+    brani = libreria.leggi_indice()
+    usati = {pt.get("brano") for bl in prog.get("blocchi", []) for pt in bl.get("parti", [])}
+    elenco = [{"id": b["id"], "titolo": b["titolo"], "artista": b["artista"], "genere": b.get("genere_tuo") or b.get("genere", "")}
+              for b in brani]
+    dettagli = []
+    for b in brani:
+        if b["id"] in usati:
+            try:
+                dettagli.append(_riassunto(b, analisi.analizza(b)))
+            except Exception:
+                pass
+    prompt = (ISTRUZIONI_STUDIO % {"generi": ", ".join(ritmi.GENERI)}) + \
+        "\nProgetto attuale:\n" + json.dumps(prog, ensure_ascii=False) + \
+        "\n\nLibreria:\n" + json.dumps(elenco, ensure_ascii=False) + \
+        "\n\nDettagli dei brani usati (ritornello, strofe, testo con le battute):\n" + json.dumps(dettagli, ensure_ascii=False) + \
+        "\n\nIndicazioni dell'utente: " + nota
+    try:
+        r = subprocess.run([CLAUDE, "-p", "--output-format", "json"], input=prompt, capture_output=True, text=True,
+                           encoding="utf-8", timeout=240, cwd=str(DATI), creationflags=NASCOSTO)
+        testo = json.loads(r.stdout).get("result", "")
+        m = re.search(r"\{.*\}", testo, re.S)
+        risposta = json.loads(m.group(0))
+        nuovo = risposta.get("progetto")
+        if not isinstance(nuovo, dict) or not nuovo.get("blocchi"):
+            raise ValueError("risposta senza progetto")
+        nuovo["id"] = prog.get("id") or nuovo.get("id")
+        return nuovo, risposta.get("spiegazione", "")
+    except Exception as e:
+        return prog, f"Non sono riuscito a modificare il progetto ({str(e)[:80]}): è rimasto com'era."
