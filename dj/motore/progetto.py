@@ -122,6 +122,13 @@ def _pezzo(pt: dict, b: dict, a: dict) -> dict:
         x = vc.pezzo(vc.analizza_voce(b, a), pz["voce"], a)
         if x:
             return x
+    if pz.get("zona"):
+        x = vc.pezzo(vc.analizza_voce(b, a), pz["zona"], a)
+        if x:
+            if pt.get("parte") == "vocals":
+                return x
+            k0, n = x["inizio"], max(4, int(np.ceil(x["battute"] / 4)) * 4)
+            return {"inizio": k0, "battute": n, "da": t0 + k0 * bo, "a": t0 + (k0 + n) * bo, "fini": []}
     if "battute" in pz:
         k0, k1 = pz["battute"]
         return {"inizio": int(k0), "battute": int(k1 - k0), "da": t0 + k0 * bo, "a": t0 + k1 * bo, "fini": []}
@@ -165,7 +172,7 @@ class Studio:
             self._cache[chiave] = y
         return self._cache[chiave], a, r
 
-    def monta(self) -> np.ndarray:
+    def monta(self, finalizza: bool = True) -> np.ndarray:
         bl_list = self.prog["blocchi"]
         tot = sum(int(bl["battute"]) for bl in bl_list)
         out = np.zeros((2, _s((tot + 2) * self.bat)), dtype=np.float32)
@@ -215,7 +222,7 @@ class Studio:
                     fx.metti(out, suoni.impatto(), _s(pos * self.bat), 0.6)
                 pos += n
         out = fx.dissolvi(out[:, :_s(tot * self.bat)], out_s=min(2 * self.bat, tot * self.bat / 4))
-        return fx.finalizza(out, float(self.prog.get("volume_rms_db", -14)))
+        return fx.finalizza(out, float(self.prog.get("volume_rms_db", -14))) if finalizza else out
 
     def _metti(self, blocco, y, a, r, pz, n, pt):
         """Il primo battito del pezzo cade sul primo battito del blocco; si ripete se serve; la voce si taglia a fine frase."""
@@ -330,3 +337,86 @@ def da_mashup(nome: str, voce_b: dict, base_b: dict, entra: int) -> dict:
                    "base": "pieno", "effetti": [], "parti": parti})
         k += n
     return {"nome": nome, "bpm": ab["bpm"], "stile": None, "tonalita": {"modo": "guida", "guida": base_b["id"]}, "blocchi": bl}
+
+
+# ---------------------------------------------------------------- versioni
+VERSIONI = PROGETTI / "versioni"
+VERSIONI.mkdir(exist_ok=True)
+
+
+def salva_versione(remix_id: str, prog: dict) -> None:
+    (VERSIONI / f"{remix_id}.json").write_text(json.dumps(prog, ensure_ascii=False), encoding="utf-8")
+
+
+def versione(remix_id: str) -> dict:
+    return json.loads((VERSIONI / f"{remix_id}.json").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- modelli (un mix diventa un'impostazione pronta)
+def a_modello(prog: dict) -> dict:
+    """Toglie i brani precisi: il primo brano usato diventa "$1", il secondo "$2"…; i pezzi presi a battute o a
+    secondi diventano "zone" (ritornello, strofa N) così si possono riapplicare a canzoni diverse."""
+    usati = _brani_usati(prog)
+    # $1 = il brano di cui si usa più voce (la "voce" del mix), poi gli altri nell'ordine in cui compaiono
+    voce_n = {}
+    for bl in prog["blocchi"]:
+        for pt in bl.get("parti", []):
+            if pt.get("parte") == "vocals" and not pt.get("muto"):
+                voce_n[pt["brano"]] = voce_n.get(pt["brano"], 0) + int(bl["battute"])
+    ordine = list(usati)
+    usati.sort(key=lambda bid: (-voce_n.get(bid, 0), ordine.index(bid)))
+    ruolo = {bid: f"${i + 1}" for i, bid in enumerate(usati)}
+    an, dv = {}, {}
+    for bid in usati:
+        try:
+            b = _brano(bid)
+            an[bid] = analisi.analizza(b)
+            dv[bid] = vc.analizza_voce(b, an[bid])
+        except Exception:
+            pass
+    def zona(pt):
+        z = pt.get("pezzo") or {}
+        if z.get("voce") or z.get("zona"):
+            return {"zona": z.get("voce") or z.get("zona")}
+        a, d = an.get(pt["brano"]), dv.get(pt["brano"])
+        if not a or not d:
+            return {"zona": "ritornello"}
+        if "battute" in z:
+            k0, k1 = z["battute"]
+        elif "da" in z:
+            k0 = (z["da"] - a["primo_tempo"]) / a["battuta"]
+            k1 = (z["a"] - a["primo_tempo"]) / a["battuta"]
+        else:
+            return {"zona": "ritornello"}
+        cand = [("ritornello", d.get("ritornello"))] + [(f"strofa{i + 1}", x) for i, x in enumerate(d.get("strofe", []))]
+        migliore, sovr = "ritornello", -1
+        for nome, x in cand:
+            if not x:
+                continue
+            o = min(k1, x["inizio"] + x["battute"]) - max(k0, x["inizio"])
+            if o > sovr:
+                migliore, sovr = nome, o
+        return {"zona": migliore}
+    m = json.loads(json.dumps(prog))
+    for bl in m["blocchi"]:
+        for pt in bl.get("parti", []):
+            pt["pezzo"] = zona(pt) if pt.get("parte") != "mix" or pt.get("pezzo") else pt.get("pezzo")
+            pt["brano"] = ruolo.get(pt["brano"], "$1")
+    if (m.get("tonalita") or {}).get("guida"):
+        m["tonalita"]["guida"] = ruolo.get(m["tonalita"]["guida"], "$1")
+    m["bpm"] = None if not prog.get("stile") else prog.get("bpm")
+    m.pop("id", None)
+    return {"modello": m, "canzoni": len(usati) or 1}
+
+
+def da_modello(modello: dict, brani: list[str], nome: str) -> dict:
+    """Applica un modello alle canzoni scelte ($1 = prima, $2 = seconda…; se ne mancano si ripete l'ultima)."""
+    p = json.loads(json.dumps(modello))
+    sost = lambda r: brani[min(int(r[1:]) - 1, len(brani) - 1)] if isinstance(r, str) and r.startswith("$") else r
+    for bl in p["blocchi"]:
+        for pt in bl.get("parti", []):
+            pt["brano"] = sost(pt["brano"])
+    if (p.get("tonalita") or {}).get("guida"):
+        p["tonalita"]["guida"] = sost(p["tonalita"]["guida"])
+    p["nome"] = nome
+    return p

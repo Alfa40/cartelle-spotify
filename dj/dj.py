@@ -82,6 +82,8 @@ def main() -> None:
         pid = progetto.salva(dict(ricette.ULTIMO_PROGETTO)) if ricette.ULTIMO_PROGETTO else None
         v = rendi.salva(y, titolo, p, [b] + ([con] if con else []), nota=nota, spiegazione=spiegazione,
                         piano=ricette.ULTIMO_PIANO, progetto=pid)
+        if pid:
+            progetto.salva_versione(v["id"], progetto.carica(pid))
         print(f"Fatto in {time.time() - t:.1f} s: {titolo} → dati/remix/{v['file']} ({v['durata']:.0f} s)")
     elif a.cmd == "prepara":
         # Tutto il lavoro lungo fatto prima: tempo, voce separata, testo, ritornello e strofe.
@@ -108,6 +110,7 @@ def main() -> None:
         v = rendi.salva(y, prog.get("nome") or "Mix dallo Studio", {"id": "studio", "nome": "Studio"}, brani,
                         piano=[f"BPM {st.bpm:.0f}"] + [f'{bl["nome"]}: {bl["battute"]} battute' for bl in prog["blocchi"]],
                         progetto=pid)
+        progetto.salva_versione(v["id"], prog)          # copia del progetto com'era per questa versione
         print(f"Fatto in {time.time() - t:.1f} s: {v['titolo']} → dati/remix/{v['file']} ({v['durata']:.0f} s)")
     elif a.cmd == "remix":
         for v in rendi.leggi_indice():

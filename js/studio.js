@@ -235,6 +235,7 @@ export async function apriStudio(ctx, prog) {
         <button class="round" data-azione="esci" aria-label="Indietro">←</button>
         <button class="st-nome" data-azione="rinomina">${esc(prog.nome || 'Mix')}<small>${Math.floor(durata / 60)}:${String(durata % 60).padStart(2, '0')} · ${prog.blocchi.length} blocchi</small></button>
         <button class="pill on" data-azione="tempo">♩ ${Math.round(bpm)}${prog.stile ? ' · ' + esc(ctx.nomeStile(prog.stile)) : ''}</button>
+        <button class="round st-menu" data-azione="menu" aria-label="Altro">⋯</button>
         <button class="st-crea" data-azione="crea">Crea</button>
       </header>
       ${inserisci ? `<div class="st-avviso">Tocca il blocco dove mettere <b>${esc(PARTI[inserisci.parte][1])} di ${esc(det[inserisci.brano]?.titolo || '')}</b> <button class="link" data-azione="annulla-ins">annulla</button></div>` : ''}
@@ -462,6 +463,92 @@ export async function apriStudio(ctx, prog) {
     dis();
   }
 
+
+  // ---------------- menu ⋯: versioni e confronto, impostazione pronta, elimina
+  function apriMenu() {
+    const s = sheet('<div id="st-menu"></div>');
+    const box = s.el.querySelector('#st-menu');
+    let A = null, B = null, lato = 'A';
+    const versioni = () => dj.cached.remix().filter((v) => v.progetto === prog.id);
+    const data = (v) => new Date(v.creato).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const dis = () => {
+      const vv = versioni();
+      box.innerHTML = `<h3>${esc(prog.nome || 'Mix')}</h3>
+        <h4>Versioni create (${vv.length})</h4>
+        ${vv.length ? `<p class="muted small-text">Tocca A e B su due versioni per confrontarle: passi dall'una all'altra nello stesso punto.</p>
+        <ul class="list">${vv.map((v, i) => `<li><div class="txt"><span class="name">Versione ${vv.length - i}</span><span class="muted small-text">${data(v)} · ${Math.floor(v.durata / 60)}:${String(Math.round(v.durata % 60)).padStart(2, '0')}</span></div>
+          <button class="chip ${A === v.file ? 'on' : ''}" data-a="${esc(v.file)}">A</button>
+          <button class="chip ${B === v.file ? 'on' : ''}" data-bb="${esc(v.file)}">B</button>
+          <button class="small" data-ripristina="${esc(v.id)}">Ripristina</button></li>`).join('')}</ul>
+        <div id="st-ab" class="dj-ascolto" ${A || B ? '' : 'hidden'}></div>` : '<p class="muted small-text">Ancora nessuna: premi “Crea” per fare la prima versione.</p>'}
+        <h4>Impostazione pronta</h4>
+        <p class="muted small-text">Trasforma questo mix in un'impostazione da usare su altre canzoni: stessa struttura, stessi effetti, applicati al ritornello e alle strofe dei brani nuovi.</p>
+        <button class="small" data-menu="preset">⭐ Salva come impostazione</button>
+        <h4>Progetto</h4>
+        <div class="row"><button class="small" data-menu="rinomina">Rinomina</button><button class="small danger-t" data-menu="elimina">Elimina progetto</button></div>
+        <div class="row"><button class="primary" data-menu="chiudi">Fatto</button></div>`;
+      if (A || B) disAB();
+    };
+    const disAB = async () => {
+      const ab = box.querySelector('#st-ab'); if (!ab) return;
+      ab.hidden = false;
+      ab.innerHTML = '<span class="muted small-text">Preparo il confronto…</span>';
+      try {
+        const ua = A ? await dj.audioUrl(A) : null, ub = B ? await dj.audioUrl(B) : null;
+        ab.innerHTML = `<div class="row ab-scelta"><button class="chip ${lato === 'A' ? 'on' : ''}" data-lato="A" ${ua ? '' : 'disabled'}>A</button>
+          <button class="chip ${lato === 'B' ? 'on' : ''}" data-lato="B" ${ub ? '' : 'disabled'}>B</button>
+          <span class="muted small-text">stai sentendo ${lato}</span></div>
+          ${ua ? `<audio id="ab-A" src="${ua}" controls playsinline ${lato === 'A' ? '' : 'hidden'}></audio>` : ''}
+          ${ub ? `<audio id="ab-B" src="${ub}" controls playsinline ${lato === 'B' ? '' : 'hidden'}></audio>` : ''}`;
+      } catch { ab.innerHTML = '<span class="error">Per scaricare le versioni serve il PC acceso.</span>'; }
+    };
+    dis();
+    box.addEventListener('click', async (ev) => {
+      const t = ev.target;
+      if (t.closest('[data-a]')) { A = t.closest('[data-a]').dataset.a; lato = 'A'; dis(); return; }
+      if (t.closest('[data-bb]')) { B = t.closest('[data-bb]').dataset.bb; lato = 'B'; dis(); return; }
+      const l = t.closest('[data-lato]');
+      if (l) {
+        const da = box.querySelector(`#ab-${lato}`), a = box.querySelector(`#ab-${l.dataset.lato}`);
+        if (!a) return;
+        const tempo = da ? da.currentTime : 0, suonava = da && !da.paused;
+        da?.pause(); if (da) da.hidden = true;
+        lato = l.dataset.lato; a.hidden = false; a.currentTime = Math.min(tempo, (a.duration || tempo));
+        if (suonava) a.play().catch(() => {});
+        box.querySelectorAll('[data-lato]').forEach((x) => x.classList.toggle('on', x.dataset.lato === lato));
+        box.querySelector('.ab-scelta .muted').textContent = `stai sentendo ${lato}`;
+        return;
+      }
+      const rp = t.closest('[data-ripristina]');
+      if (rp) {
+        try {
+          const v = await dj.versione(rp.dataset.ripristina);
+          cambia((pr) => { Object.assign(pr, v, { id: pr.id }); }, 'Versione ripristinata (puoi annullare con ↶)');
+          await Promise.all([...new Set(prog.blocchi.flatMap((b) => b.parti.map((p) => p.brano)))].map(dettagli));
+          disegna(); s.close();
+        } catch (e) {
+          toast(/404/.test(e.message) ? 'Questa versione è stata creata prima che il DJ AI salvasse le versioni: non si può ripristinare'
+            : 'Per ripristinare una versione serve il PC acceso', 6000);
+        }
+        return;
+      }
+      const m = t.closest('[data-menu]')?.dataset.menu;
+      if (m === 'chiudi') { box.querySelectorAll('audio').forEach((a) => a.pause()); s.close(); }
+      if (m === 'rinomina') { const n = await askName('Nome del mix', prog.nome || ''); document.body.classList.add('no-scroll'); if (n) { cambia((pr) => { pr.nome = n; }); dis(); } }
+      if (m === 'elimina' && await confirmSheet(`Eliminare il progetto “${prog.nome}”? I remix già creati restano.`, 'Elimina')) { eliminaProgetto(prog.id); ferma(); location.hash = '#/remix'; }
+      if (m === 'preset') {
+        if (!online) { toast('Per salvare un\'impostazione serve il PC acceso'); return; }
+        const n = await askName('Nome della nuova impostazione', prog.nome || '');
+        document.body.classList.add('no-scroll');
+        if (!n) return;
+        try {
+          const r = await dj.presetDaProgetto(prog, n);
+          toast(`⭐ “${n}” è tra le impostazioni del DJ AI${r.canzoni > 1 ? ` (usa ${r.canzoni} canzoni: la prima dà la voce)` : ''}`, 6000);
+        } catch (e) { toast('Non salvata: ' + e.message); }
+      }
+    });
+  }
+
   // ---------------- Claude
   async function chiediClaude() {
     const nota = await askName('Cosa vuoi cambiare? (Claude)', '');
@@ -633,6 +720,7 @@ export async function apriStudio(ctx, prog) {
       if (az === 'esci') { ferma(); location.hash = '#/remix'; }
       if (az === 'rinomina') { const n = await askName('Nome del mix', prog.nome || ''); document.body.classList.remove('no-scroll'); if (n) cambia((pr) => { pr.nome = n; }); }
       if (az === 'tempo') apriTempo();
+      if (az === 'menu') apriMenu();
       if (az === 'crea') crea();
       if (az === 'play') { if (suonano.length) ferma(); else suona({ daBlocco: Math.max(0, prog.blocchi.findIndex((b) => b.id === aperto)) }); }
       if (az === 'cassetto') apriCassetto();

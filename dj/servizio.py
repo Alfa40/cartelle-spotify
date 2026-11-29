@@ -382,7 +382,9 @@ class Gestore(BaseHTTPRequestHandler):
                 out.append(x)
             return self._json(out)
         if p == "/api/preset":
-            return self._json([{"id": k, "nome": v.get("nome", k), "descrizione": v.get("descrizione", ""), "tipo": v["tipo"]}
+            base = {f.stem for f in presets.PRESET_BASE.glob("*.json")}
+            return self._json([{"id": k, "nome": v.get("nome", k), "descrizione": v.get("descrizione", ""), "tipo": v["tipo"],
+                                "canzoni": v.get("canzoni", 2 if v["tipo"] == "mashup" else 1), "tuo": k not in base}
                                for k, v in presets.elenco().items()])
         if p == "/api/remix":
             return self._json(rendi.leggi_indice())
@@ -391,6 +393,12 @@ class Gestore(BaseHTTPRequestHandler):
         m = re.match(r"^/api/audio/([\w\-]+\.m4a)$", p)
         if m:
             return self._file(REMIX / unquote(m.group(1)))
+        m = re.match(r"^/api/versione/([\w\-]+)$", p)
+        if m:
+            try:
+                return self._json(progetti.versione(m.group(1)))
+            except FileNotFoundError:
+                return self._json({"errore": "versione non trovata"}, 404)
         m = re.match(r"^/api/progetto/([\w\-]+)$", p)
         if m:
             try:
@@ -463,6 +471,26 @@ class Gestore(BaseHTTPRequestHandler):
             if not isinstance(pr, dict) or not pr.get("blocchi"):
                 return self._json({"errore": "progetto non valido"}, 400)
             return self._json({"id": progetti.salva(dict(pr))})
+        if p == "/api/preset/da-progetto":
+            pr = corpo.get("progetto")
+            nome = str(corpo.get("nome", "")).strip()[:40]
+            if not isinstance(pr, dict) or not pr.get("blocchi") or not nome:
+                return self._json({"errore": "servono progetto e nome"}, 400)
+            m = progetti.a_modello(pr)
+            pid = "mio-" + (re.sub(r"[^a-z0-9]+", "-", nome.lower()).strip("-") or "mix")
+            presets.salva_utente(pid, {"nome": nome, "descrizione": str(corpo.get("descrizione", ""))[:160] or
+                                       f"Fatto da te nello Studio ({len(pr['blocchi'])} blocchi)",
+                                       "tipo": "modello", "canzoni": m["canzoni"], "progetto": m["modello"]})
+            return self._json({"id": pid, "canzoni": m["canzoni"]})
+        m = re.match(r"^/api/preset/([\w\-]+)/togli$", p)
+        if m:
+            base = {f.stem for f in presets.PRESET_BASE.glob("*.json")}
+            if m.group(1) in base:
+                return self._json({"errore": "le impostazioni di base non si eliminano"}, 400)
+            f = presets.PRESET_UTENTE / f"{m.group(1)}.json"
+            if f.exists():
+                f.unlink()
+            return self._json({"ok": True})
         if p == "/api/progetto/claude":
             from motore import claude_dj
             nuovo, spieg = claude_dj.interpreta_progetto(str(corpo.get("nota", "")), corpo.get("progetto") or {})

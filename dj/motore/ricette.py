@@ -402,7 +402,17 @@ def mashup(p: dict, b: dict, con: dict | None = None, **_) -> np.ndarray:
     return fx.eq_come(out, libreria.carica(con), 0.5)
 
 
-TIPI = {"velocita": velocita, "edit": edit, "remix": remix, "mashup": mashup}
+def modello(p: dict, b: dict, con: dict | None = None, **_) -> np.ndarray:
+    """Impostazione creata da un mix dello Studio: la stessa struttura applicata a canzoni nuove."""
+    global ULTIMO_PROGETTO
+    from . import progetto
+    brani = [b["id"]] + ([con["id"]] if con else [])
+    prog = progetto.da_modello(p["progetto"], brani, f"{b['titolo']}{' × ' + con['titolo'] if con else ''} ({p.get('nome', p['id'])})")
+    ULTIMO_PROGETTO = prog
+    return progetto.Studio(prog).monta(finalizza=False)
+
+
+TIPI = {"velocita": velocita, "edit": edit, "remix": remix, "mashup": mashup, "modello": modello}
 
 
 def fai(p: dict, b: dict, con: dict | None = None) -> np.ndarray:

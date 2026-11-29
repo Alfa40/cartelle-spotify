@@ -152,3 +152,13 @@ export function parteUrl(brano, parte) {
 }
 export const caricaProgetto = (id) => pc(`/api/progetto/${encodeURIComponent(id)}`, { timeout: 15000 });
 export const claudeProgetto = (progetto, nota) => pc('/api/progetto/claude', { method: 'POST', body: { progetto, nota }, timeout: 240000 });
+export const versione = (remixId) => pc(`/api/versione/${encodeURIComponent(remixId)}`, { timeout: 15000 });
+export async function presetDaProgetto(progetto, nome) {
+  const r = await pc('/api/preset/da-progetto', { method: 'POST', body: { progetto, nome } });
+  await refresh().catch(() => {});
+  return r;
+}
+export async function togliPreset(id) {
+  await pc(`/api/preset/${encodeURIComponent(id)}/togli`, { method: 'POST', body: {} });
+  await refresh().catch(() => {});
+}

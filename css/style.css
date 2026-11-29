@@ -547,3 +547,10 @@ body.no-scroll:has(.studio) #toast { bottom: auto; top: calc(env(safe-area-inset
   .studio .st-blocchi { align-items: flex-start; }
   .studio .st-blocco { max-height: calc(100vh - 170px); overflow-y: auto; }
 }
+.st-menu { width: 42px; height: 42px; min-height: 42px; background: var(--surface); box-shadow: var(--shadow); font-weight: 900; }
+.ab-scelta .chip { min-width: 56px; justify-content: center; }
+#st-menu .list li { gap: 6px; }
+#st-menu .list .chip { min-height: 34px; padding: 4px 12px; }
+#st-menu .row { position: static; }
+#st-menu .row:last-child { position: sticky; bottom: -18px; }
+#st-menu .ab-scelta { background: transparent; padding: 0; }

@@ -1,14 +1,14 @@
-import * as auth from './auth.js?v=21';
-import * as api from './api.js?v=21';
-import * as folders from './folders.js?v=21';
-import * as lib from './library.js?v=21';
-import * as crit from './criteria.js?v=21';
-import * as catalog from './catalog.js?v=21';
-import * as tags from './tags.js?v=21';
-import { ICONS } from './icons.js?v=21';
-import * as dj from './dj.js?v=21';
-import * as spesa from './spesa.js?v=21';
-import * as studio from './studio.js?v=21';
+import * as auth from './auth.js?v=24';
+import * as api from './api.js?v=24';
+import * as folders from './folders.js?v=24';
+import * as lib from './library.js?v=24';
+import * as crit from './criteria.js?v=24';
+import * as catalog from './catalog.js?v=24';
+import * as tags from './tags.js?v=24';
+import { ICONS } from './icons.js?v=24';
+import * as dj from './dj.js?v=24';
+import * as spesa from './spesa.js?v=24';
+import * as studio from './studio.js?v=24';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1120,13 +1120,13 @@ async function showRemix() {
 
   const drawNew = () => {
     const p = presetOf(req.preset);
-    const isMash = p.tipo === 'mashup';
+    const isMash = p.tipo === 'mashup' || (p.tipo === 'modello' && (p.canzoni || 1) > 1);
     document.getElementById('dj-new').innerHTML = `
       <h3>Nuovo remix</h3>
       <h4>Cosa faccio</h4>
       <div class="chips" id="dj-presets">${dj.cached.preset().map((x) =>
-        `<button class="chip ${x.id === req.preset ? 'on' : ''}" data-p="${esc(x.id)}">${esc(x.nome)}</button>`).join('')}</div>
-      ${p.descrizione ? `<p class="muted small-text">${esc(p.descrizione)}</p>` : ''}
+        `<button class="chip ${x.id === req.preset ? 'on' : ''}" data-p="${esc(x.id)}">${x.tuo ? '⭐ ' : ''}${esc(x.nome)}</button>`).join('')}</div>
+      ${p.descrizione ? `<p class="muted small-text">${esc(p.descrizione)}${p.tuo ? ' · <button class="link" data-togli-preset>elimina questa impostazione</button>' : ''}</p>` : ''}
       <h4>${isMash ? 'Voce da' : 'Brano'}</h4>
       <button class="pick-song ${req.brano ? 'set' : ''}" data-pick="brano">${req.brano ? '🎵 ' + esc(nomeBrano(req.brano)) : '+ Scegli il brano'}</button>
       ${isMash ? `<h4>Base da</h4>
@@ -1363,7 +1363,14 @@ async function showRemix() {
     if (!stillHere()) return;
     const t = ev.target;
     const pb = t.closest('[data-p]');
-    if (pb) { req.preset = pb.dataset.p; if (presetOf(req.preset).tipo !== 'mashup') req.con = null; drawNew(); return; }
+    if (pb) { req.preset = pb.dataset.p; const pp = presetOf(req.preset); if (!(pp.tipo === 'mashup' || (pp.tipo === 'modello' && (pp.canzoni || 1) > 1))) req.con = null; drawNew(); return; }
+    if (t.closest('[data-togli-preset]')) {
+      const pp = presetOf(req.preset);
+      if (await confirmSheet(`Eliminare l'impostazione “${pp.nome}”?`, 'Elimina')) {
+        try { await dj.togliPreset(pp.id); req.preset = dj.cached.preset()[0]?.id || 'sporca'; drawNew(); toast('Impostazione eliminata'); } catch (e) { toast('Non eliminata: ' + e.message); }
+      }
+      return;
+    }
     const ps = t.closest('[data-pick]');
     if (ps) { pickSong(ps.dataset.pick); return; }
     if (t.closest('#dj-send')) {
