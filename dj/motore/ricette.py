@@ -98,6 +98,7 @@ def _velocita_voce(bpm_brano: float, bpm_base: float, mezzo: bool) -> float:
 
 
 ULTIMO_PIANO: list[str] = []
+ULTIMO_PROGETTO: dict | None = None
 
 STRUTTURA_CLUB = [
     {"nome": "intro", "battute": 16, "base": "intro", "voce": None},
@@ -185,8 +186,10 @@ def remix(p: dict, b: dict, **_) -> np.ndarray:
                      + (f', voce {x["voce"]} (originale battute {pz["inizio"]}-{pz["inizio"] + pz["battute"]})' if pz else '')
                      + (f', effetto {x["effetto_voce"]}' if x.get("effetto_voce") else ''))
         pos_b += x["battute"]
-    global ULTIMO_PIANO
+    global ULTIMO_PIANO, ULTIMO_PROGETTO
     ULTIMO_PIANO = [f"BPM {bpm:.0f}"] + piano
+    from . import progetto
+    ULTIMO_PROGETTO = progetto.da_remix_sezioni(f"{b['titolo']} ({p.get('nome', gen)})", b, sezioni, gen, bpm)
     print(f"Piano del remix (BPM {bpm:.0f}):")
     for riga in piano:
         print("  " + riga)
@@ -363,6 +366,9 @@ def mashup(p: dict, b: dict, con: dict | None = None, **_) -> np.ndarray:
     """b = brano da cui prendo la voce, con = brano da cui prendo la base."""
     if con is None:
         raise ValueError("Per un mashup servono due brani: la voce e la base (--con)")
+    global ULTIMO_PROGETTO
+    from . import progetto
+    ULTIMO_PROGETTO = progetto.da_mashup(f"{b['titolo']} × {con['titolo']}", b, con, int(p.get("entra_battuta", 8)))
     av, ab = analisi.analizza(b), analisi.analizza(con)
     stem.separa(b)
     stem.separa(con)
@@ -400,5 +406,10 @@ TIPI = {"velocita": velocita, "edit": edit, "remix": remix, "mashup": mashup}
 
 
 def fai(p: dict, b: dict, con: dict | None = None) -> np.ndarray:
+    global ULTIMO_PROGETTO
+    ULTIMO_PROGETTO = None
     y = TIPI[p["tipo"]](p, b, con=con)
+    if ULTIMO_PROGETTO is None:
+        from . import progetto
+        ULTIMO_PROGETTO = progetto.da_brano_intero(f"{b['titolo']} ({p.get('nome', p['id'])})", b)
     return fx.finalizza(y, float(p.get("volume_rms_db", -14)))

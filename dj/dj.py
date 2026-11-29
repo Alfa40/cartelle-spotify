@@ -38,6 +38,7 @@ def main() -> None:
     fa.add_argument("--nota-file", help="file di testo con le indicazioni (usato dal servizio)")
     sub.add_parser("remix")
     sub.add_parser("prepara").add_argument("brano")
+    sub.add_parser("progetto").add_argument("id", help="id del progetto in dati/progetti, o percorso di un file .json")
     a = ap.parse_args()
 
     if a.cmd == "importa":
@@ -77,7 +78,10 @@ def main() -> None:
         y = ricette.fai(p, b, con)
         titolo = a.titolo or (f"{b['titolo']} × {con['titolo']} ({p.get('nome', p['id'])})" if con
                               else f"{b['titolo']} ({p.get('nome', p['id'])})")
-        v = rendi.salva(y, titolo, p, [b] + ([con] if con else []), nota=nota, spiegazione=spiegazione, piano=ricette.ULTIMO_PIANO)
+        from motore import progetto
+        pid = progetto.salva(dict(ricette.ULTIMO_PROGETTO)) if ricette.ULTIMO_PROGETTO else None
+        v = rendi.salva(y, titolo, p, [b] + ([con] if con else []), nota=nota, spiegazione=spiegazione,
+                        piano=ricette.ULTIMO_PIANO, progetto=pid)
         print(f"Fatto in {time.time() - t:.1f} s: {titolo} → dati/remix/{v['file']} ({v['durata']:.0f} s)")
     elif a.cmd == "prepara":
         # Tutto il lavoro lungo fatto prima: tempo, voce separata, testo, ritornello e strofe.
@@ -90,6 +94,21 @@ def main() -> None:
         rit = dv.get("ritornello") or {}
         print(f"Pronto in {time.time() - t:.0f} s: {b['titolo']} — {x['bpm']} BPM, {x['nota']}, "
               f"ritornello: {' / '.join(rit.get('righe', [])[:2]) or 'non trovato'}")
+    elif a.cmd == "progetto":
+        # Remix fatto dallo Studio: si monta il progetto a blocchi.
+        from pathlib import Path
+        from motore import progetto
+        f = Path(a.id)
+        prog = json.loads(f.read_text(encoding="utf-8")) if f.suffix == ".json" and f.exists() else progetto.carica(a.id)
+        t = time.time()
+        st = progetto.Studio(prog)
+        y = st.monta()
+        pid = progetto.salva(prog)
+        brani = [progetto._brano(x) for x in progetto._brani_usati(prog)]
+        v = rendi.salva(y, prog.get("nome") or "Mix dallo Studio", {"id": "studio", "nome": "Studio"}, brani,
+                        piano=[f"BPM {st.bpm:.0f}"] + [f'{bl["nome"]}: {bl["battute"]} battute' for bl in prog["blocchi"]],
+                        progetto=pid)
+        print(f"Fatto in {time.time() - t:.1f} s: {v['titolo']} → dati/remix/{v['file']} ({v['durata']:.0f} s)")
     elif a.cmd == "remix":
         for v in rendi.leggi_indice():
             print(f"{v['id']}  {v['titolo']}  ({v['durata']:.0f} s)")
