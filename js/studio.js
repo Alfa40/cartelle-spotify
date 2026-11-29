@@ -1,9 +1,8 @@
-// Studio: editor a blocchi per mixare a piacere più canzoni.
-// Gesti: tieni premuto = ascolta da solo (e se poi muovi il dito, trascini); scorri di lato = togli/rimetti;
-// pizzica = allunga/accorcia il blocco; doppio tocco = duplica; due dita di lato = annulla/rifai.
+// Studio: linea del tempo a tracce (in alto) e pannello a schede (in basso) per mixare a piacere più canzoni,
+// fino alla singola parola, nota cantata o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=26';
+import * as EF from './effetti.js?v=27';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -57,29 +56,38 @@ export const progettoVuoto = () => ({
 });
 
 // ---------------------------------------------------------------- Studio
+// Schermata fissa (la pagina non scorre più): in alto la linea del tempo a tracce, in basso il pannello
+// con le schede di quello che hai toccato. Tocco = seleziona; tieni premuto = ascolta (e muovendo il dito trascini);
+// pizzica la linea del tempo = zoom; trascina il bordo destro di una sezione = cambia le battute.
 export async function apriStudio(ctx, prog) {
   const { app, esc, toast, sheet, askName, confirmSheet, dj } = ctx;
   const here = location.hash;
   const stillHere = () => location.hash === here;
   let storia = [JSON.stringify(prog)], pos = 0;          // annulla / rifai
-  const det = {};                                        // dettagli dei brani (tempo, ritornello, strofe, testo)
-  let aperto = null;                                     // blocco col pannello aperto
-  let inserisci = null;                                  // parte scelta nel cassetto, da mettere in un blocco
+  const det = {};                                        // dettagli dei brani (tempo, ritornello, strofe, testo, parole)
+  let sel = null;                                        // { tipo: 'blocco'|'clip'|'cella', id, corsia }
+  const scheda = { blocco: 'blocco', voce: 'pezzo', strumento: 'pezzo', cella: 'aggiungi', mix: 'mix' };
+  let zoom = Number(localStorage.getItem('sp_s2_zoom')) || 22;   // pixel per battuta
+  let altezza = Number(localStorage.getItem('sp_s2_h')) || Math.round(innerHeight * 0.46);
+  const selW = new Set(), selC = new Set(), selN = new Set();   // parole, colpi, note selezionati
+  const analisi = new Map();                             // note e colpi dei pezzi (dal PC)
+  const corsieExtra = [];                                // tracce aggiunte ancora senza pezzi
   let online = await dj.refresh().catch(() => false);
+  document.body.classList.add('s2-attivo');
 
   const cambia = (fn, msg) => {
     fn(prog);
     storia = storia.slice(0, pos + 1);
     storia.push(JSON.stringify(prog));
-    if (storia.length > 80) storia.shift();
+    if (storia.length > 120) storia.shift();
     pos = storia.length - 1;
     salvaLocale(prog);
-    disegna();
-    if (msg) toast(msg, 1600);
+    ridisegna();
+    if (msg) toast(msg, 1500);
     if (online) setTimeout(() => prepara(), 300);
   };
-  const annulla = () => { if (pos > 0) { pos--; prog = JSON.parse(storia[pos]); salvaLocale(prog); disegna(); toast('↶ Annullato', 1200); } };
-  const rifai = () => { if (pos < storia.length - 1) { pos++; prog = JSON.parse(storia[pos]); salvaLocale(prog); disegna(); toast('↷ Rifatto', 1200); } };
+  const annulla = () => { if (pos > 0) { pos--; prog = JSON.parse(storia[pos]); salvaLocale(prog); ridisegna(); toast('↶ Annullato', 1000); } };
+  const rifai = () => { if (pos < storia.length - 1) { pos++; prog = JSON.parse(storia[pos]); salvaLocale(prog); ridisegna(); toast('↷ Rifatto', 1000); } };
 
   async function dettagli(id) {
     if (det[id]) return det[id];
@@ -88,7 +96,7 @@ export async function apriStudio(ctx, prog) {
     if (online) {
       try { det[id] = await dj.dettagliBrano(id); localStorage.setItem('sp_studio_det_' + id, JSON.stringify(det[id])); } catch { /* resta la copia */ }
     }
-    return det[id] || { id, titolo: dj.cached.brani().find((b) => b.id === id)?.titolo || id, bpm: 120, battuta: 2, primo_tempo: 0, battute: 64, strofe: [], righe: [] };
+    return det[id] || { id, titolo: dj.cached.brani().find((b) => b.id === id)?.titolo || id, bpm: 120, battuta: 2, primo_tempo: 0, battute: 64, strofe: [], righe: [], parole: [] };
   }
   await Promise.all([...new Set(prog.blocchi.flatMap((b) => b.parti.map((p) => p.brano)))].map(dettagli));
 
@@ -113,6 +121,15 @@ export async function apriStudio(ctx, prog) {
     const d = det[p.brano];
     const z = p.pezzo || {};
     if (!d) return null;
+    if (z.zona) {
+      const nome = z.zona;
+      const x = nome === 'ritornello' ? (d.ritornello || d.strofe?.[0]) : d.strofe?.[Math.min(+(nome.replace('strofa', '') || 1) - 1, (d.strofe?.length || 1) - 1)] || d.ritornello;
+      if (x) {
+        if (p.parte === 'vocals') return x;
+        const n = Math.max(4, Math.ceil(x.battute / 4) * 4);
+        return { inizio: x.inizio, battute: n, da: d.primo_tempo + x.inizio * d.battuta, a: d.primo_tempo + (x.inizio + n) * d.battuta };
+      }
+    }
     if (z.voce) {
       if (z.voce === 'ritornello' && d.ritornello) return d.ritornello;
       const m = /^strofa(\d+)$/.exec(z.voce);
@@ -125,7 +142,7 @@ export async function apriStudio(ctx, prog) {
   };
   const nomePezzo = (p) => {
     const z = p.pezzo || {};
-    if (z.voce) return z.voce === 'ritornello' ? 'ritornello' : z.voce.replace('strofa', 'strofa ');
+    if (z.voce || z.zona) { const v = z.voce || z.zona; return v === 'ritornello' ? 'ritornello' : v.replace('strofa', 'strofa '); }
     if (z.battute) return `batt. ${z.battute[0]}–${z.battute[1]}`;
     if (z.da != null) return `${Math.round(z.da)}–${Math.round(z.a)} s`;
     return 'dall\'inizio';
@@ -185,7 +202,8 @@ export async function apriStudio(ctx, prog) {
     suonano.forEach((s) => { try { s.stop(); } catch { /* già ferma */ } });
     suonano = [];
     cancelAnimationFrame(raf);
-    document.querySelectorAll('.st-blocco.suona, .st-parte.suona, .st-parte.carica').forEach((x) => x.classList.remove('suona', 'carica'));
+    document.querySelectorAll('.s2-sez.suona, .s2-clip.suona, .s2-clip.carica').forEach((x) => x.classList.remove('suona', 'carica'));
+    const ts = document.getElementById('s2-testina'); if (ts) ts.hidden = true;
     const pb = document.getElementById('st-play');
     if (pb) { pb.textContent = '▶'; pb.classList.remove('carica'); }
   }
@@ -209,7 +227,7 @@ export async function apriStudio(ctx, prog) {
     if (!lavori.length) { toast('Niente da ascoltare: aggiungi una parte'); return; }
     const pb = document.getElementById('st-play');
     if (pb) { pb.textContent = '⏳'; pb.classList.add('carica'); }
-    if (soloParte) document.querySelector(`[data-parte="${soloParte.id}"]`)?.classList.add('carica');
+    if (soloParte) document.querySelector(`[data-clip="${soloParte.id}"]`)?.classList.add('carica');
     const promesse = lavori.map((l) => carica(l.p.brano, l.p.parte, l.f));
     // si parte quando è pronto il primo blocco (o al massimo dopo 6 secondi)
     const primi = lavori.filter((l) => l.t0 === 0).map((l) => promesse[lavori.indexOf(l)].catch(() => null));
@@ -263,7 +281,17 @@ export async function apriStudio(ctx, prog) {
         const s0 = c.createBufferSource();
         s0.buffer = buf;
         s0.playbackRate.value = r;                         // (cambia un po' anche il tono: il remix vero no)
-        s0.connect(dest);
+        // parole e colpi spenti o col volume cambiato (si sentono già qui)
+        const mod = [...(l.p.parole || []), ...(l.p.colpi || [])].filter((m) => m.muto || (m.volume != null && m.volume !== 1));
+        if (mod.length) {
+          const g = c.createGain(); s0.connect(g); g.connect(dest);
+          for (const m of mod) {
+            const a0 = quando + (m.da - pz.da) / r, a1 = quando + (m.a - pz.da) / r;
+            if (a1 < c.currentTime) continue;
+            g.gain.setValueAtTime(m.muto ? 0 : m.volume, Math.max(c.currentTime, a0));
+            g.gain.setValueAtTime(1, Math.max(c.currentTime, a1));
+          }
+        } else s0.connect(dest);
         const off = pz.da - l.f.da;                         // il pezzo scaricato parte un filo prima
         if (chop) { s0.loop = true; s0.loopStart = off; s0.loopEnd = off + bat / 8 * r; }
         s0.start(quando + ritardo, off + ritardo * r, durata - ritardo);
@@ -273,7 +301,7 @@ export async function apriStudio(ctx, prog) {
     lavori.forEach((l, i) => promesse[i].then((buf) => metti(l, buf)).catch(() => {}));
     inizioAscolto = ora; bloccoInizio = soloBlocco ? prog.blocchi.indexOf(soloBlocco) : daBlocco;
     if (pb) { pb.textContent = '⏸'; pb.classList.remove('carica'); }
-    if (soloParte) { const el = document.querySelector(`[data-parte="${soloParte.id}"]`); el?.classList.remove('carica'); el?.classList.add('suona'); }
+    if (soloParte) { const el = document.querySelector(`[data-clip="${soloParte.id}"]`); el?.classList.remove('carica'); el?.classList.add('suona'); }
     const lunghezza = blocchi.reduce((sum, b) => sum + b.battute * bat, 0);
     const passo = () => {
       if (mia !== sessione) return;
@@ -281,211 +309,21 @@ export async function apriStudio(ctx, prog) {
       if (tt > lunghezza + 0.3) { ferma(); return; }
       let acc = 0, idx = bloccoInizio;
       for (const b of blocchi) { if (tt < acc + b.battute * bat) break; acc += b.battute * bat; idx++; }
-      document.querySelectorAll('.st-blocco').forEach((el, i) => el.classList.toggle('suona', i === idx && !soloParte));
+      document.querySelectorAll('.s2-sez').forEach((el, i) => el.classList.toggle('suona', i === idx && !soloParte));
+      const ts = document.getElementById('s2-testina');
+      if (ts) {
+        const [ini0] = inizi();
+        const x0 = ini0.get(blocchi[0].id) || 0;
+        const px = 96 + (x0 + tt / bat) * zoom;
+        ts.hidden = false; ts.style.left = px + 'px';
+        const sc = document.getElementById('s2-scroll');
+        if (sc && !soloParte && (px > sc.scrollLeft + sc.clientWidth - 30 || px < sc.scrollLeft + 96)) sc.scrollLeft = px - 140;
+      }
       const sec = Math.max(0, Math.floor(tt));
       const lab = document.getElementById('st-tempo'); if (lab) lab.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
       raf = requestAnimationFrame(passo);
     };
     raf = requestAnimationFrame(passo);
-  }
-
-  // ---------------- disegno
-  const etichetta = (p) => {
-    const [ico, nome] = PARTI[p.parte] || ['•', p.parte];
-    const t = det[p.brano]?.titolo || dj.cached.brani().find((b) => b.id === p.brano)?.titolo || 'brano';
-    const e = (p.effetti || []).map((x) => EF.ICONA[x.tipo] || '').join('') + (p.pan ? (p.pan < 0 ? ' ◀' : ' ▶') : '') + (p.entra ? ` ⤓${p.entra}` : '');
-    return `<span class="st-parte ${p.muto ? 'muto' : ''}" data-parte="${esc(p.id)}" style="--c:${COLORI[p.parte] || 0}">
-      <span class="ico">${ico}</span><span class="nome">${esc(t)}</span><span class="dove">${esc(nome)} · ${esc(nomePezzo(p))}${e ? ' ' + e : ''}</span></span>`;
-  };
-  function disegna() {
-    if (!stillHere()) return;
-    const { bpm } = tempo();
-    const tot = prog.blocchi.reduce((s, b) => s + b.battute, 0);
-    const durata = Math.round(tot * 240 / bpm);
-    app.innerHTML = `<div class="studio" id="studio">
-      <header class="st-top">
-        <button class="round" data-azione="esci" aria-label="Indietro">←</button>
-        <button class="st-nome" data-azione="rinomina">${esc(prog.nome || 'Mix')}<small>${Math.floor(durata / 60)}:${String(durata % 60).padStart(2, '0')} · ${prog.blocchi.length} blocchi</small></button>
-        <button class="pill on" data-azione="tempo">♩ ${Math.round(bpm)}${prog.stile ? ' · ' + esc(ctx.nomeStile(prog.stile)) : ''}</button>
-        <button class="round st-menu" data-azione="menu" aria-label="Altro">⋯</button>
-        <button class="st-crea" data-azione="crea">Crea</button>
-      </header>
-      ${inserisci ? `<div class="st-avviso">Tocca il blocco dove mettere <b>${esc(PARTI[inserisci.parte][1])} di ${esc(det[inserisci.brano]?.titolo || '')}</b> <button class="link" data-azione="annulla-ins">annulla</button></div>` : ''}
-      <div class="st-blocchi" id="st-blocchi">
-        ${prog.blocchi.map((bl, i) => `
-        <section class="st-blocco ${aperto === bl.id ? 'aperto' : ''} ${inserisci ? 'bersaglio' : ''}" data-blocco="${esc(bl.id)}" style="--n:${bl.battute}">
-          <div class="st-testa" data-testa="${esc(bl.id)}">
-            <span class="maniglia">⠿</span><b>${esc(bl.nome)}</b>
-            <span class="st-batt" data-batt="${esc(bl.id)}">${bl.battute} batt.</span>
-            ${prog.stile ? `<span class="st-base">${esc((BASI.find((x) => x[0] === bl.base) || ['', ''])[1])}</span>` : ''}
-            ${(bl.effetti || []).filter((e) => e.tipo !== 'dissolvenza').length ? `<span class="st-base">${bl.effetti.filter((e) => e.tipo !== 'dissolvenza').map((e) => (EF.ICONA[e.tipo] || '') + ' ' + EF.nomeEffetto(e.tipo)).join(' · ')}</span>` : ''}
-            ${(bl.suoni || []).length ? `<span class="st-base">🔊 ${bl.suoni.length}</span>` : ''}
-            ${bl.transizione && bl.transizione !== 'nessuna' ? '<span class="st-base">→</span>' : ''}
-          </div>
-          <div class="st-parti">${bl.parti.map(etichetta).join('') || '<span class="st-vuoto">Vuoto: apri il cassetto ⌃ e scegli una parte</span>'}</div>
-          ${aperto === bl.id ? pannelloBlocco(bl, i) : ''}
-        </section>`).join('')}
-        <button class="st-aggiungi" data-azione="nuovo-blocco">+ Blocco</button>
-        <p class="muted small-text st-aiuto">Tieni premuto per ascoltare · trascina per spostare · scorri di lato per togliere · pizzica per allungare · doppio tocco per duplicare · due dita di lato per annullare.</p>
-      </div>
-      <footer class="st-sotto">
-        <button class="play" id="st-play" data-azione="play">▶</button>
-        <span id="st-tempo" class="muted small-text">0:00</span>
-        <button class="st-cassetto-btn" data-azione="cassetto">⌃ Canzoni e parti</button>
-        <button class="round" data-azione="annulla" ${pos > 0 ? '' : 'disabled'} aria-label="Annulla">↶</button>
-        <button class="round" data-azione="rifai" ${pos < storia.length - 1 ? '' : 'disabled'} aria-label="Rifai">↷</button>
-        <button class="st-claude" data-azione="claude" aria-label="Chiedi a Claude">✨</button>
-      </footer>
-    </div>`;
-    gesti();
-  }
-  const sezAperte = new Set(['durata']);              // sezioni aperte dei pannelli (restano aperte ridisegnando)
-  const SUONI = [['riser', '🚀 Riser'], ['impatto', '💥 Impatto'], ['sirena', '🚨 Sirena'], ['tromba', '📯 Tromba']];
-  const TRANS = [['nessuna', 'Nessuna'], ['stop', '⏹ Stop giradischi'], ['eco', '◌ Eco che sfuma'], ['riverbero', '≋ Coda di riverbero'], ['roll', '⟳ Roll'], ['filtro', '↘ Filtro che si chiude']];
-  const sez = (id, titolo, corpo, extra = '') => `<details class="st-sez" data-sez="${id}" ${sezAperte.has(id) ? 'open' : ''}><summary>${titolo}${extra}</summary>${corpo}</details>`;
-  function pannelloBlocco(bl, i) {
-    const fade = (bl.effetti || []).find((e) => e.tipo === 'dissolvenza') || {};
-    const suoni = new Map((bl.suoni || []).map((x) => [x.tipo, x.dove]));
-    const nEff = (bl.effetti || []).filter((e) => e.tipo !== 'dissolvenza').length;
-    return `<div class="st-pannello" data-pannello-b="${esc(bl.id)}">
-      ${sez('durata', '⏱️ Durata e volume', `
-        <div class="row"><span class="muted small-text">Durata</span>
-          <button class="small" data-batt-meno="${esc(bl.id)}">−</button><b>${bl.battute} battute</b><button class="small" data-batt-piu="${esc(bl.id)}">+</button></div>
-        <label class="st-slider">Volume del blocco <input type="range" min="0" max="1.5" step="0.05" value="${bl.volume ?? 1}" data-volblocco="${esc(bl.id)}"></label>
-        ${prog.stile ? `<h4>Base del DJ AI</h4><div class="chips">${BASI.map(([v, l]) => `<button class="chip ${bl.base === v ? 'on' : ''}" data-base="${v}" data-b="${esc(bl.id)}">${l}</button>`).join('')}</div>
-          <label class="st-slider">Volume base <input type="range" min="0" max="1.2" step="0.05" value="${bl.vol_base ?? 0.9}" data-volbase="${esc(bl.id)}"></label>` : ''}`)}
-      ${sez('effetti', '✨ Effetti sul blocco', `<div class="eff-box" data-eff-blocco="${esc(bl.id)}">${EF.pannello(bl.effetti, sezAperte, 'b')}</div>`, nEff ? ` <span class="badge">${nEff}</span>` : '')}
-      ${sez('suoni', '🔊 Suoni speciali', `<p class="muted small-text">Tocca per metterlo all'inizio, di nuovo per la fine, di nuovo per toglierlo.</p>
-        <div class="chips">${SUONI.map(([t, n]) => `<button class="chip ${suoni.has(t) ? 'on' : ''}" data-suono="${t}" data-b="${esc(bl.id)}">${n}${suoni.has(t) ? ` · ${suoni.get(t) === 'fine' ? 'fine' : 'inizio'}` : ''}</button>`).join('')}</div>`, suoni.size ? ` <span class="badge">${suoni.size}</span>` : '')}
-      ${sez('entrata', '↕️ Entrata, uscita e passaggio', `
-        <h4>Entra piano (dissolvenza)</h4><div class="chips">${[0, 1, 2, 4, 8].map((v) => `<button class="chip ${(fade.entrata_battute || 0) === v ? 'on' : ''}" data-fade="entrata_battute|${v}" data-b="${esc(bl.id)}">${v ? v + ' batt.' : 'No'}</button>`).join('')}</div>
-        <h4>Esce piano</h4><div class="chips">${[0, 1, 2, 4, 8].map((v) => `<button class="chip ${(fade.uscita_battute || 0) === v ? 'on' : ''}" data-fade="uscita_battute|${v}" data-b="${esc(bl.id)}">${v ? v + ' batt.' : 'No'}</button>`).join('')}</div>
-        <h4>Passaggio al blocco dopo</h4><div class="chips">${TRANS.map(([v, n]) => `<button class="chip ${(bl.transizione || 'nessuna') === v ? 'on' : ''}" data-trans="${v}" data-b="${esc(bl.id)}">${n}</button>`).join('')}</div>`)}
-      <div class="row st-azioni-blocco">
-        <button class="small" data-azione-b="ascolta" data-b="${esc(bl.id)}">▶ Ascolta</button>
-        <button class="small" data-azione-b="rinomina" data-b="${esc(bl.id)}">Rinomina</button>
-        <button class="small" data-azione-b="duplica" data-b="${esc(bl.id)}">Duplica</button>
-        <button class="small" data-azione-b="su" data-b="${esc(bl.id)}" ${i ? '' : 'disabled'}>↑</button>
-        <button class="small" data-azione-b="giu" data-b="${esc(bl.id)}" ${i < prog.blocchi.length - 1 ? '' : 'disabled'}>↓</button>
-        <button class="small danger-t" data-azione-b="elimina" data-b="${esc(bl.id)}">Elimina</button>
-      </div></div>`;
-  }
-
-  // ---------------- trova blocchi e parti
-  const blocco = (id) => prog.blocchi.find((b) => b.id === id);
-  const parteCon = (id) => { for (const b of prog.blocchi) { const p = b.parti.find((x) => x.id === id); if (p) return [b, p]; } return [null, null]; };
-
-  // ---------------- pannello di una parte
-  async function apriParte(pid) {
-    const [bl, p] = parteCon(pid);
-    if (!p) return;
-    const d = await dettagli(p.brano);
-    const s = sheet('<div id="st-parte"></div>');
-    const box = s.el.querySelector('#st-parte');
-    let scelta = null; // frasi del testo: [prima, ultima]
-    const aperteP = new Set();
-    const disegnaP = () => {
-      const [, q] = parteCon(pid); if (!q) { s.close(); return; }
-      const eff = new Set((q.effetti || []).map((e) => e.tipo));
-      const tono = (q.effetti || []).find((e) => e.tipo === 'tono')?.semitoni || 0;
-      const pz = q.pezzo || {};
-      box.innerHTML = `<h3>${PARTI[q.parte][0]} ${esc(PARTI[q.parte][1])} · ${esc(d.titolo)}</h3>
-        <p class="muted small-text">Nel blocco “${esc(bl.nome)}” · ${esc(nomePezzo(q))}</p>
-        <h4>Che pezzo</h4><div class="chips">
-          ${d.ritornello ? `<button class="chip ${pz.voce === 'ritornello' ? 'on' : ''}" data-pz="ritornello">🔁 Ritornello</button>` : ''}
-          ${(d.strofe || []).map((x, i) => `<button class="chip ${pz.voce === 'strofa' + (i + 1) ? 'on' : ''}" data-pz="strofa${i + 1}">Strofa ${i + 1}</button>`).join('')}
-          <button class="chip ${!q.pezzo ? 'on' : ''}" data-pz="tutto">Dall'inizio</button>
-        </div>
-        ${(d.righe || []).length ? `<details ${pz.da != null ? 'open' : ''}><summary>Scegli le frasi del testo</summary>
-          <p class="muted small-text">Tocca la prima e l'ultima frase da usare.</p>
-          <ul class="list st-righe">${d.righe.map((r, i) => `<li class="tap ${scelta && i >= scelta[0] && i <= (scelta[1] ?? scelta[0]) ? 'sel' : ''}" data-riga="${i}"><span class="muted small-text">${Math.floor(r.da / 60)}:${String(Math.floor(r.da % 60)).padStart(2, '0')}</span> ${esc(r.testo)}</li>`).join('')}</ul></details>` : ''}
-        <details><summary>Scegli le battute</summary><div class="row">
-          dalla <input type="number" min="0" max="${d.battute}" value="${pz.battute?.[0] ?? 0}" id="st-b0" class="st-num"> alla
-          <input type="number" min="1" max="${d.battute}" value="${pz.battute?.[1] ?? 8}" id="st-b1" class="st-num">
-          <button class="small" data-pz="battute">Usa</button></div>
-          <p class="muted small-text">Il brano ha ${d.battute} battute (${Math.round(d.bpm)} BPM).</p></details>
-        <label class="st-slider">Volume <input type="range" min="0" max="1.5" step="0.05" value="${q.volume ?? 1}" id="st-vol"></label>
-        <details class="st-sez" ${aperteP.has('pos') ? 'open' : ''} data-sezp="pos"><summary>📍 Posizione nel blocco</summary>
-          <div class="row"><span class="muted small-text">Entra dopo</span><button class="small" data-entra="-1">−</button><b>${q.entra || 0} batt.</b><button class="small" data-entra="1">+</button></div>
-          <h4>Quanto dura</h4><div class="chips">${[0, 1, 2, 4, 8, 16].map((v) => `<button class="chip ${(q.per || 0) === v ? 'on' : ''}" data-per="${v}">${v ? v + ' batt.' : 'Tutto il blocco'}</button>`).join('')}</div>
-          <div class="row"><span class="muted small-text">Sposta un filo</span><button class="small" data-sposta="-1">◀ ¼</button><b>${(q.sposta || 0) > 0 ? '+' : ''}${q.sposta || 0}/4 di battito</b><button class="small" data-sposta="1">¼ ▶</button></div>
-          <label class="st-slider">Sinistra <input type="range" min="-1" max="1" step="0.1" value="${q.pan || 0}" id="st-pan"> Destra</label>
-          <div class="row"><span class="muted small-text">Tono</span><button class="small" data-tono="-1">−</button><b>${tono > 0 ? '+' : ''}${tono}</b><button class="small" data-tono="1">+</button>
-            <label class="check st-rip"><input type="checkbox" id="st-rip" ${q.ripeti !== false ? 'checked' : ''}> Ripeti per tutto il blocco</label></div>
-        </details>
-        <details class="st-sez" open><summary>✨ Effetti${(q.effetti || []).filter((e) => e.tipo !== 'tono').length ? ` <span class="badge">${q.effetti.filter((e) => e.tipo !== 'tono').length}</span>` : ''}</summary>
-          <div class="eff-box" data-eff-parte="1">${EF.pannello((q.effetti || []).filter((e) => e.tipo !== 'tono'), aperteP, 'p')}</div></details>
-        <div class="row st-azioni">
-          <button class="ghost" data-pa="ascolta">▶ Ascolta</button>
-          <button class="ghost" data-pa="muto">${q.muto ? 'Rimetti' : 'Spegni'}</button>
-          <button class="ghost" data-pa="elimina">Togli</button>
-          <button class="primary" data-pa="fatto">Fatto</button></div>`;
-    };
-    disegnaP();
-    const conParte = (fn, msg) => cambia((pr) => { for (const b of pr.blocchi) { const x = b.parti.find((y) => y.id === pid); if (x) fn(x, b); } }, msg);
-    box.addEventListener('click', (ev) => {
-      const t = ev.target;
-      const z = t.closest('[data-pz]');
-      if (z) {
-        const v = z.dataset.pz;
-        conParte((x) => {
-          if (v === 'tutto') x.pezzo = null;
-          else if (v === 'battute') { const a = +box.querySelector('#st-b0').value, b = +box.querySelector('#st-b1').value; if (b > a) x.pezzo = { battute: [a, b] }; }
-          else x.pezzo = { voce: v };
-        });
-        disegnaP(); return;
-      }
-      const rg = t.closest('[data-riga]');
-      if (rg) {
-        const i = +rg.dataset.riga;
-        if (!scelta || scelta[1] != null) scelta = [i, null];
-        else {
-          scelta = [Math.min(scelta[0], i), Math.max(scelta[0], i)];
-          const a = d.righe[scelta[0]], b = d.righe[scelta[1]];
-          conParte((x) => { x.pezzo = { da: a.da, a: b.a }; }, 'Frasi scelte ✓');
-        }
-        disegnaP(); return;
-      }
-      if (t.closest('[data-eff-parte]')) {
-        const [, q0] = parteCon(pid);
-        const tono = (q0.effetti || []).filter((e) => e.tipo === 'tono');
-        const nuovi = EF.evento((q0.effetti || []).filter((e) => e.tipo !== 'tono'), t, 'click');
-        if (nuovi) { conParte((x) => { x.effetti = [...nuovi, ...tono]; }); disegnaP(); return; }
-      }
-      const en = t.closest('[data-entra]');
-      if (en) { conParte((x, b) => { x.entra = Math.max(0, Math.min(b.battute - 1, (x.entra || 0) + +en.dataset.entra)); if (!x.entra) delete x.entra; }); disegnaP(); return; }
-      const pe = t.closest('[data-per]');
-      if (pe) { conParte((x) => { x.per = +pe.dataset.per || undefined; if (!x.per) delete x.per; }); disegnaP(); return; }
-      const sp = t.closest('[data-sposta]');
-      if (sp) { conParte((x) => { x.sposta = Math.max(-8, Math.min(8, (x.sposta || 0) + +sp.dataset.sposta)); if (!x.sposta) delete x.sposta; }); disegnaP(); return; }
-      const tn = t.closest('[data-tono]');
-      if (tn) { conParte((x) => { x.effetti = (x.effetti || []).filter((e) => e.tipo !== 'tono'); const cur = (parteCon(pid)[1].effetti || []).find((e) => e.tipo === 'tono')?.semitoni || 0; const nv = Math.max(-12, Math.min(12, cur + +tn.dataset.tono)); if (nv) x.effetti.push({ tipo: 'tono', semitoni: nv }); }); disegnaP(); return; }
-      const pa = t.closest('[data-pa]');
-      if (pa) {
-        const a = pa.dataset.pa;
-        if (a === 'ascolta') suona({ soloBlocco: bl, soloParte: parteCon(pid)[1] });
-        if (a === 'muto') { conParte((x) => { x.muto = !x.muto; }); disegnaP(); }
-        if (a === 'elimina') { cambia((pr) => pr.blocchi.forEach((b) => { b.parti = b.parti.filter((x) => x.id !== pid); }), 'Parte tolta'); s.close(); }
-        if (a === 'fatto') { ferma(); s.close(); }
-      }
-    });
-    box.addEventListener('change', (ev) => {
-      const t = ev.target;
-      if (t.id === 'st-vol') conParte((x) => { x.volume = +t.value; });
-      if (t.id === 'st-rip') conParte((x) => { x.ripeti = t.checked; });
-      if (t.id === 'st-pan') conParte((x) => { x.pan = +t.value || undefined; if (!x.pan) delete x.pan; });
-      if (t.closest('[data-eff-parte]')) {
-        const [, q0] = parteCon(pid);
-        const tono = (q0.effetti || []).filter((e) => e.tipo === 'tono');
-        const nuovi = EF.evento((q0.effetti || []).filter((e) => e.tipo !== 'tono'), t, 'change');
-        if (nuovi) { conParte((x) => { x.effetti = [...nuovi, ...tono]; }); disegnaP(); }
-      }
-    });
-    box.addEventListener('toggle', (ev) => {
-      const d = ev.target; if (!(d instanceof HTMLDetailsElement)) return;
-      const k = d.dataset.sezp || (d.dataset.gruppo ? 'p' + d.dataset.gruppo : null); if (!k) return;
-      d.open ? aperteP.add(k) : aperteP.delete(k);
-    }, true);
   }
 
   // ---------------- tempo, tonalità e stile
@@ -544,7 +382,7 @@ export async function apriStudio(ctx, prog) {
           <div class="row-link tap" data-espandi="${esc(b.id)}"><div class="cover folder-ico" style="--h:${ctx.hue(b.genere || b.id)}">💿</div>
             <span class="txt"><span class="name">${esc(b.titolo)}</span><span class="muted small-text">${esc(b.artista)} · ${esc(b.genere || '')}${b.bpm ? ' · ' + Math.round(b.bpm) + ' BPM' : ''}</span></span></div>
           ${espanso === b.id ? `<div class="chips st-parti-cassetto">${Object.entries(PARTI).map(([k, [ico, n]]) => `<button class="st-parte" style="--c:${COLORI[k]}" data-prendi="${k}" data-brano="${esc(b.id)}"><span class="ico">${ico}</span><span class="nome">${n}</span></button>`).join('')}</div>
-            <p class="muted small-text">Tocca una parte e poi il blocco dove metterla. Tieni premuto per ascoltarla.</p>` : ''}
+            <p class="muted small-text">Tocca una parte per metterla nella sezione selezionata. Tieni premuto per ascoltarla.</p>` : ''}
         </li>`).join('') || '<li class="muted small-text">Nessun brano</li>'}</ul>`;
     };
     q.addEventListener('input', dis);
@@ -557,9 +395,12 @@ export async function apriStudio(ctx, prog) {
         const parte = pr.dataset.prendi;
         const pezzo = parte === 'vocals' ? { voce: d.ritornello ? 'ritornello' : 'strofa1' }
           : parte === 'mix' ? null : d.ritornello ? { battute: [d.ritornello.inizio, d.ritornello.inizio + Math.max(4, d.ritornello.battute)] } : { battute: [8, 16] };
-        inserisci = { brano: pr.dataset.brano, parte, pezzo };
+        const dest = sel?.tipo === 'blocco' ? sel.id : sel?.tipo === 'cella' ? sel.id : sel?.tipo === 'clip' ? clipDi(sel.id)[0]?.id : prog.blocchi[0]?.id;
+        if (!dest) { toast('Prima aggiungi una sezione'); return; }
+        const nuovo = { id: uid(), brano: pr.dataset.brano, parte, pezzo, volume: parte === 'vocals' ? 1.1 : 0.9, effetti: [], ripeti: true };
         s.close();
-        disegna();
+        cambia((x) => { x.blocchi.find((b) => b.id === dest).parti.push(nuovo); }, `Aggiunto in “${blocco(dest).nome}” ✓`);
+        sel = { tipo: 'clip', id: nuovo.id }; ridisegna();
       }
     });
     // tieni premuto una parte nel cassetto = ascoltala
@@ -642,7 +483,7 @@ export async function apriStudio(ctx, prog) {
           const v = await dj.versione(rp.dataset.ripristina);
           cambia((pr) => { Object.assign(pr, v, { id: pr.id }); }, 'Versione ripristinata (puoi annullare con ↶)');
           await Promise.all([...new Set(prog.blocchi.flatMap((b) => b.parti.map((p) => p.brano)))].map(dettagli));
-          disegna(); s.close();
+          ridisegna(); s.close();
         } catch (e) {
           toast(/404/.test(e.message) ? 'Questa versione è stata creata prima che il DJ AI salvasse le versioni: non si può ripristinare'
             : 'Per ripristinare una versione serve il PC acceso', 6000);
@@ -652,7 +493,7 @@ export async function apriStudio(ctx, prog) {
       const m = t.closest('[data-menu]')?.dataset.menu;
       if (m === 'chiudi') { box.querySelectorAll('audio').forEach((a) => a.pause()); s.close(); }
       if (m === 'rinomina') { const n = await askName('Nome del mix', prog.nome || ''); document.body.classList.add('no-scroll'); if (n) { cambia((pr) => { pr.nome = n; }); dis(); } }
-      if (m === 'elimina' && await confirmSheet(`Eliminare il progetto “${prog.nome}”? I remix già creati restano.`, 'Elimina')) { eliminaProgetto(prog.id); ferma(); location.hash = '#/remix'; }
+      if (m === 'elimina' && await confirmSheet(`Eliminare il progetto “${prog.nome}”? I remix già creati restano.`, 'Elimina')) { eliminaProgetto(prog.id); ferma(); document.body.classList.remove('s2-attivo'); location.hash = '#/remix'; }
       if (m === 'preset') {
         if (!online) { toast('Per salvare un\'impostazione serve il PC acceso'); return; }
         const n = await askName('Nome della nuova impostazione', prog.nome || '');
@@ -677,7 +518,7 @@ export async function apriStudio(ctx, prog) {
       const r = await dj.claudeProgetto(prog, nota);
       cambia((pr) => { Object.assign(pr, r.progetto, { id: pr.id }); });
       await Promise.all([...new Set(prog.blocchi.flatMap((b) => b.parti.map((p) => p.brano)))].map(dettagli));
-      disegna();
+      ridisegna();
       toast('✨ ' + (r.spiegazione || 'Fatto'), 8000);
     } catch (e) { toast('Claude non ha risposto: ' + e.message, 6000); }
   }
@@ -693,208 +534,606 @@ export async function apriStudio(ctx, prog) {
     } catch (e) { toast('Non sono riuscito a mandarlo: ' + e.message, 6000); }
   }
 
-  // ---------------- gesti
-  function gesti() {
-    const root = document.getElementById('studio');
-    if (!root || root.dataset.gesti) return;
-    root.dataset.gesti = '1';
-    const dita = new Map();
-    let premuto = null; // { el, tipo, id, x, y, t, timer, stato: 'attesa'|'ascolto'|'trascina'|'scorri' }
-    let pizzico = null, dueDita = null, ultimoTocco = { id: null, t: 0 }, fantasma = null;
-    const sopra = (x, y) => document.elementFromPoint(x, y)?.closest('.st-blocco');
+  // ---------------- cose che servono a disegnare
+  const titolo = (id) => det[id]?.titolo || dj.cached.brani().find((b) => b.id === id)?.titolo || 'brano';
+  const inizi = () => { const m = new Map(); let acc = 0; prog.blocchi.forEach((b) => { m.set(b.id, acc); acc += b.battute; }); return [m, acc]; };
+  const corsie = () => {
+    const m = [];
+    prog.blocchi.forEach((b) => b.parti.forEach((p) => { const k = p.brano + '|' + p.parte; if (!m.some((x) => x.k === k)) m.push({ k, brano: p.brano, parte: p.parte }); }));
+    corsieExtra.forEach((x) => { if (!m.some((y) => y.k === x.k)) m.push(x); });
+    return m;
+  };
+  const clipDi = (id) => { for (const b of prog.blocchi) { const p = b.parti.find((x) => x.id === id); if (p) return [b, p]; } return [null, null]; };
+  const blocco = (id) => prog.blocchi.find((b) => b.id === id);
+  const tipoSel = () => {
+    if (!sel) return 'mix';
+    if (sel.tipo === 'clip') { const [, p] = clipDi(sel.id); if (!p) { sel = null; return 'mix'; } return p.parte === 'vocals' ? 'voce' : 'strumento'; }
+    if (sel.tipo === 'blocco' && !blocco(sel.id)) { sel = null; return 'mix'; }
+    return sel.tipo;
+  };
+  const SCHEDE = {
+    mix: [['mix', 'Mix']],
+    blocco: [['blocco', 'Sezione'], ['effetti', 'Effetti'], ['suoni', 'Suoni'], ['passaggio', 'Passaggio']],
+    voce: [['pezzo', 'Pezzo'], ['parole', 'Parole'], ['note', 'Note'], ['effetti', 'Effetti'], ['posizione', 'Posizione'], ['volume', 'Volume']],
+    strumento: [['pezzo', 'Pezzo'], ['colpi', 'Colpi'], ['effetti', 'Effetti'], ['posizione', 'Posizione'], ['volume', 'Volume']],
+    cella: [['aggiungi', 'Aggiungi']],
+  };
+  const NOTE_NOMI = ['Do', 'Do#', 'Re', 'Mib', 'Mi', 'Fa', 'Fa#', 'Sol', 'Lab', 'La', 'Sib', 'Si'];
+  const nomeNota = (m) => `${NOTE_NOMI[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
+  const durataMix = () => { const [, tot] = inizi(); return Math.round(tot * 240 / tempo().bpm); };
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 
-    root.addEventListener('pointerdown', (ev) => {
-      dita.set(ev.pointerId, { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY });
-      if (dita.size === 2) {
-        clearTimeout(premuto?.timer); premuto = null;
-        const [a, b] = [...dita.values()];
-        const bl = sopra((a.x + b.x) / 2, (a.y + b.y) / 2);
-        pizzico = bl ? { id: bl.dataset.blocco, d0: Math.hypot(a.x - b.x, a.y - b.y), n0: blocco(bl.dataset.blocco)?.battute } : null;
-        dueDita = { x0: (a.x + b.x) / 2, y0: (a.y + b.y) / 2 };
+  // ---------------- disegno (solo le zone che cambiano, tenendo le posizioni)
+  function ridisegna() {
+    if (!stillHere()) return;
+    if (!document.getElementById('s2')) { struttura(); }
+    const sc = document.getElementById('s2-scroll'), co = document.getElementById('s2-cont');
+    const [sx, sy, cy] = [sc?.scrollLeft || 0, sc?.scrollTop || 0, co?.scrollTop || 0];
+    disegnaTop(); disegnaLinea(); disegnaIspettore();
+    const sc2 = document.getElementById('s2-scroll'), co2 = document.getElementById('s2-cont');
+    if (sc2) { sc2.scrollLeft = sx; sc2.scrollTop = sy; }
+    if (co2) co2.scrollTop = cy;
+  }
+  function struttura() {
+    app.innerHTML = `<div class="s2" id="s2">
+      <header class="s2-top" id="s2-top"></header>
+      <div class="s2-scroll" id="s2-scroll"></div>
+      <section class="s2-isp" id="s2-isp" style="height:${altezza}px">
+        <div class="s2-maniglia" id="s2-man" aria-label="Trascina per allargare"><span></span></div>
+        <div class="s2-trasp">
+          <button class="play" id="st-play" data-azione="play" aria-label="Ascolta">▶</button>
+          <span id="st-tempo" class="muted small-text">0:00</span>
+          <button class="s2-agg" data-azione="cassetto">＋ Aggiungi</button>
+          <button class="round" data-azione="annulla" aria-label="Annulla">↶</button>
+          <button class="round" data-azione="rifai" aria-label="Rifai">↷</button>
+          <button class="st-claude" data-azione="claude" aria-label="Chiedi a Claude">✨</button>
+        </div>
+        <div class="s2-sel" id="s2-sel"></div>
+        <nav class="s2-schede" id="s2-schede"></nav>
+        <div class="s2-cont" id="s2-cont"></div>
+      </section>
+    </div>`;
+    gesti();
+  }
+  function disegnaTop() {
+    const { bpm } = tempo();
+    document.getElementById('s2-top').innerHTML = `
+      <button class="round" data-azione="esci" aria-label="Indietro">←</button>
+      <button class="st-nome" data-azione="rinomina">${esc(prog.nome || 'Mix')}<small>${mmss(durataMix())} · ${prog.blocchi.length} sezioni</small></button>
+      <button class="pill on" data-azione="tempo">♩ ${Math.round(bpm)}${prog.stile ? ' · ' + esc(ctx.nomeStile(prog.stile)) : ''}</button>
+      <button class="round st-menu" data-azione="menu" aria-label="Altro">⋯</button>
+      <button class="st-crea" data-azione="crea">Crea</button>`;
+    const pb = document.querySelector('[data-azione="annulla"]'); if (pb) pb.disabled = pos <= 0;
+    const rb = document.querySelector('[data-azione="rifai"]'); if (rb) rb.disabled = pos >= storia.length - 1;
+  }
+  function disegnaLinea() {
+    const [ini, tot] = inizi();
+    const lanes = corsie();
+    const px = zoom;
+    const tacche = []; for (let b = 0; b <= tot; b += 4) tacche.push(`<span class="s2-tacca" style="left:${b * px}px">${b + 1}</span>`);
+    const riga = (etic, area, extra = '') => `<div class="s2-riga ${extra}"><div class="s2-etic">${etic}</div><div class="s2-area" style="width:${tot * px + 40}px">${area}</div></div>`;
+    const sezioni = prog.blocchi.map((b) => `<div class="s2-sez ${sel?.tipo === 'blocco' && sel.id === b.id ? 'sel' : ''}" data-blocco="${esc(b.id)}" style="left:${ini.get(b.id) * px}px;width:${b.battute * px}px">
+      <span class="nome">${esc(b.nome)}</span><small>${b.battute}</small>${(b.effetti || []).length || (b.suoni || []).length ? '<i>✨</i>' : ''}<span class="s2-bordo" data-bordo="${esc(b.id)}"></span></div>`).join('');
+    const clipHtml = (b, p) => {
+      const x = (ini.get(b.id) + Number(p.entra || 0)) * px;
+      const n = Math.max(0.5, Math.min(b.battute - Number(p.entra || 0), Number(p.per) || b.battute));
+      const mod = (p.parole || []).length + (p.colpi || []).length + (p.note || []).filter((x) => x.semitoni).length;
+      const ic = (p.effetti || []).map((e) => EF.ICONA[e.tipo] || '').join('');
+      const gemelli = b.parti.filter((y) => y.brano === p.brano && y.parte === p.parte);
+      const gi = gemelli.indexOf(p), gn = gemelli.length;
+      const alto = gn > 1 ? `top:${4 + gi * Math.floor(50 / gn)}px;bottom:auto;height:${Math.floor(50 / gn) - 2}px;` : '';
+      return `<div class="s2-clip ${gn > 1 ? 'fitto' : ''} ${p.muto ? 'muto' : ''} ${sel?.tipo === 'clip' && sel.id === p.id ? 'sel' : ''}" data-clip="${esc(p.id)}" style="left:${x}px;width:${n * px - 2}px;${alto}--c:${COLORI[p.parte] || 0}">
+        <span>${esc(nomePezzo(p))}</span>${ic || mod ? `<small>${ic}${mod ? ' ✎' + mod : ''}</small>` : ''}</div>`;
+    };
+    const corsieHtml = lanes.map((l) => {
+      const celle = prog.blocchi.map((b) => `<div class="s2-cella ${sel?.tipo === 'cella' && sel.id === b.id && sel.corsia === l.k ? 'sel' : ''}" data-cella="${esc(b.id)}" data-corsia="${esc(l.k)}" style="left:${ini.get(b.id) * px}px;width:${b.battute * px}px"></div>`).join('');
+      const clips = prog.blocchi.flatMap((b) => b.parti.filter((p) => p.brano + '|' + p.parte === l.k).map((p) => clipHtml(b, p))).join('');
+      const [ico, nome] = PARTI[l.parte] || ['•', l.parte];
+      return riga(`<span class="ico" style="--c:${COLORI[l.parte]}">${ico}</span><span class="t"><b>${esc(titolo(l.brano))}</b><small>${nome}</small></span>`, celle + clips);
+    }).join('');
+    const baseHtml = prog.stile ? riga(`<span class="ico" style="--c:170">🎛️</span><span class="t"><b>Base DJ AI</b><small>${esc(ctx.nomeStile(prog.stile))}</small></span>`,
+      prog.blocchi.map((b) => `<div class="s2-clip base ${b.base === 'silenzio' ? 'muto' : ''}" data-blocco="${esc(b.id)}" style="left:${ini.get(b.id) * px}px;width:${b.battute * px - 2}px;--c:170"><span>${esc((BASI.find((x) => x[0] === b.base) || ['', 'Pieno'])[1])}</span></div>`).join('')) : '';
+    document.getElementById('s2-scroll').innerHTML = `<div class="s2-tela" style="--px:${px}px">
+      ${riga('<span class="muted small-text">battute</span>', tacche.join('') + sezioni, 'righello')}
+      ${corsieHtml || riga('', '<div class="s2-vuoto">Tocca “＋ Aggiungi” per mettere la prima parte</div>')}
+      ${baseHtml}
+      <div class="s2-testina" id="s2-testina" hidden></div>
+    </div>`;
+  }
+  function disegnaIspettore() {
+    const t = tipoSel();
+    const tabs = SCHEDE[t];
+    if (!tabs.some(([k]) => k === scheda[t])) scheda[t] = tabs[0][0];
+    let titoloSel = '<span class="muted">Niente selezionato: tocca una sezione o un pezzo</span>';
+    if (t === 'blocco') { const b = blocco(sel.id); titoloSel = `<b>${esc(b.nome)}</b> <span class="muted small-text">sezione · ${b.battute} battute</span>`; }
+    if (t === 'voce' || t === 'strumento') { const [b, p] = clipDi(sel.id); titoloSel = `<span class="ico" style="--c:${COLORI[p.parte]}">${PARTI[p.parte][0]}</span> <b>${esc(titolo(p.brano))}</b> <span class="muted small-text">${PARTI[p.parte][1]} · in “${esc(b.nome)}”</span>${p.muto ? ' <span class="badge">spenta</span>' : ''}`; }
+    if (t === 'cella') { const [, part] = sel.corsia.split('|'); titoloSel = `<b>${esc(titolo(sel.corsia.split('|')[0]))}</b> <span class="muted small-text">${PARTI[part][1]} · in “${esc(blocco(sel.id).nome)}”</span>`; }
+    document.getElementById('s2-sel').innerHTML = titoloSel + (sel ? ' <button class="link" data-azione="desel">✕</button>' : '');
+    document.getElementById('s2-schede').innerHTML = tabs.length > 1 ? tabs.map(([k, n]) => `<button class="${scheda[t] === k ? 'on' : ''}" data-scheda="${k}">${n}</button>`).join('') : '';
+    const cont = document.getElementById('s2-cont');
+    cont.innerHTML = contenuto(t, scheda[t]);
+    if (t === 'voce' && scheda.voce === 'note') caricaAnalisi('note');
+    if (t === 'strumento' && scheda.strumento === 'colpi') caricaAnalisi('colpi');
+  }
+
+  // ---------------- contenuto delle schede
+  const sez = (titolo2, corpo) => `<div class="s2-gruppo"><h4>${titolo2}</h4>${corpo}</div>`;
+  function contenuto(t, k) {
+    if (t === 'mix') return mixHtml();
+    if (t === 'cella') return cellaHtml();
+    if (t === 'blocco') return bloccoHtml(blocco(sel.id), k);
+    const [b, p] = clipDi(sel.id);
+    if (k === 'pezzo') return pezzoHtml(p);
+    if (k === 'parole') return paroleHtml(p);
+    if (k === 'note') return '<div id="s2-note"><p class="muted small-text">Cerco le note cantate…</p></div>';
+    if (k === 'colpi') return '<div id="s2-colpi"><p class="muted small-text">Cerco i colpi e le note…</p></div>';
+    if (k === 'effetti') return `<div class="eff-box" data-eff-clip="1">${EF.pannello(p.effetti || [], aperti, 'p')}</div>`;
+    if (k === 'posizione') return posizioneHtml(b, p);
+    if (k === 'volume') return volumeHtml(p);
+    return '';
+  }
+  const aperti = new Set();
+  function mixHtml() {
+    const [ini] = inizi();
+    return sez('Sezioni del mix', `<ul class="list s2-lista">${prog.blocchi.map((b) => `<li class="tap" data-vai-blocco="${esc(b.id)}"><span class="txt"><span class="name">${esc(b.nome)}</span><span class="muted small-text">dalla battuta ${ini.get(b.id) + 1} · ${b.battute} battute · ${b.parti.length} pezzi</span></span></li>`).join('')}</ul>
+      <button class="small" data-azione="nuovo-blocco">＋ Nuova sezione</button>`)
+      + sez('Tempo e stile', `<button class="small" data-azione="tempo">♩ Velocità, tonalità e base del DJ AI</button>`)
+      + `<p class="muted small-text">Tocca una sezione (riga in alto) o un pezzo colorato per vederne i comandi. Tieni premuto per ascoltare, e muovi il dito per spostare. Pizzica la linea del tempo per ingrandire, trascina il bordo destro di una sezione per allungarla.</p>`;
+  }
+  function cellaHtml() {
+    const [brano, parte] = sel.corsia.split('|');
+    const d = det[brano] || {};
+    const opz = parte === 'vocals'
+      ? [['ritornello', '🔁 Ritornello'], ...(d.strofe || []).map((x, i) => [`strofa${i + 1}`, `Strofa ${i + 1}`])]
+      : [['zona:ritornello', 'Battute del ritornello'], ...(d.strofe || []).slice(0, 4).map((x, i) => [`zona:strofa${i + 1}`, `Battute strofa ${i + 1}`]), ['tutto', 'Dall\'inizio']];
+    return sez(`Metti ${PARTI[parte][1].toLowerCase()} di “${esc(titolo(brano))}” in questa sezione`,
+      `<div class="chips">${opz.map(([v, n]) => `<button class="chip" data-metti="${v}">${n}</button>`).join('')}</div>`);
+  }
+  function bloccoHtml(bl, k) {
+    const i = prog.blocchi.indexOf(bl);
+    if (k === 'blocco') return sez('Durata', `<div class="row"><button class="small" data-batt="-2">−</button><b>${bl.battute} battute</b><button class="small" data-batt="2">+</button>
+        <button class="small" data-batt="-${bl.battute > 8 ? 8 : 0}">−8</button><button class="small" data-batt="8">+8</button></div>`)
+      + sez('Volume', `<label class="st-slider">Sezione <input type="range" min="0" max="1.5" step="0.05" value="${bl.volume ?? 1}" data-campo-b="volume"></label>
+        ${prog.stile ? `<label class="st-slider">Base DJ AI <input type="range" min="0" max="1.2" step="0.05" value="${bl.vol_base ?? 0.9}" data-campo-b="vol_base"></label>
+          <div class="chips">${BASI.map(([v, l]) => `<button class="chip ${bl.base === v ? 'on' : ''}" data-base="${v}">${l}</button>`).join('')}</div>` : ''}`)
+      + sez('Sezione', `<div class="row">
+        <button class="small" data-sezione="ascolta">▶ Ascolta</button><button class="small" data-sezione="rinomina">Rinomina</button>
+        <button class="small" data-sezione="duplica">Duplica</button>
+        <button class="small" data-sezione="sx" ${i ? '' : 'disabled'}>◀ Sposta</button><button class="small" data-sezione="dx" ${i < prog.blocchi.length - 1 ? '' : 'disabled'}>Sposta ▶</button>
+        <button class="small danger-t" data-sezione="elimina">Elimina</button></div>`);
+    if (k === 'effetti') return `<div class="eff-box" data-eff-sez="1">${EF.pannello((bl.effetti || []).filter((e) => e.tipo !== 'dissolvenza'), aperti, 'b')}</div>`;
+    if (k === 'suoni') {
+      const s = new Map((bl.suoni || []).map((x) => [x.tipo, x]));
+      return sez('Suoni speciali', `<p class="muted small-text">Scegli dove: all'inizio o alla fine della sezione.</p>
+        ${[['riser', '🚀 Riser'], ['impatto', '💥 Impatto'], ['sirena', '🚨 Sirena'], ['tromba', '📯 Tromba']].map(([t2, n]) => `<div class="row s2-suono"><span>${n}</span>
+          ${['no', 'inizio', 'fine'].map((d) => `<button class="chip ${(s.get(t2)?.dove || 'no') === d ? 'on' : ''}" data-suono="${t2}|${d}">${d === 'no' ? 'No' : d === 'inizio' ? 'Inizio' : 'Fine'}</button>`).join('')}
+          ${s.has(t2) ? `<input type="range" min="0.1" max="1.2" step="0.05" value="${s.get(t2).volume ?? 0.6}" data-suono-vol="${t2}">` : ''}</div>`).join('')}`);
+    }
+    if (k === 'passaggio') {
+      const f = (bl.effetti || []).find((e) => e.tipo === 'dissolvenza') || {};
+      return sez('Entra piano', `<div class="chips">${[0, 1, 2, 4, 8].map((v) => `<button class="chip ${(f.entrata_battute || 0) === v ? 'on' : ''}" data-fade="entrata_battute|${v}">${v ? v + ' batt.' : 'No'}</button>`).join('')}</div>`)
+        + sez('Esce piano', `<div class="chips">${[0, 1, 2, 4, 8].map((v) => `<button class="chip ${(f.uscita_battute || 0) === v ? 'on' : ''}" data-fade="uscita_battute|${v}">${v ? v + ' batt.' : 'No'}</button>`).join('')}</div>`)
+        + sez('Passaggio alla sezione dopo', `<div class="chips">${[['nessuna', 'Nessuno'], ['stop', '⏹ Stop giradischi'], ['eco', '◌ Eco che sfuma'], ['riverbero', '≋ Coda di riverbero'], ['roll', '⟳ Roll'], ['filtro', '↘ Filtro che si chiude']].map(([v, n]) => `<button class="chip ${(bl.transizione || 'nessuna') === v ? 'on' : ''}" data-trans="${v}">${n}</button>`).join('')}</div>`);
+    }
+    return '';
+  }
+  function pezzoHtml(p) {
+    const d = det[p.brano] || {}; const z = p.pezzo || {};
+    const voce = p.parte === 'vocals';
+    const pre = voce ? 'voce' : 'zona';
+    return sez('Che pezzo usare', `<div class="chips">
+        ${d.ritornello ? `<button class="chip ${z[pre] === 'ritornello' || z.voce === 'ritornello' ? 'on' : ''}" data-pz="${pre}:ritornello">🔁 Ritornello</button>` : ''}
+        ${(d.strofe || []).map((x, i) => `<button class="chip ${z[pre] === 'strofa' + (i + 1) || z.voce === 'strofa' + (i + 1) ? 'on' : ''}" data-pz="${pre}:strofa${i + 1}">Strofa ${i + 1}</button>`).join('')}
+        <button class="chip ${!p.pezzo ? 'on' : ''}" data-pz="tutto">Dall'inizio</button></div>`)
+      + ((d.righe || []).length ? sez('Oppure scegli le frasi', `<p class="muted small-text">Tocca la prima e l'ultima frase.</p>
+        <ul class="list st-righe">${d.righe.map((r, i) => `<li class="tap" data-riga="${i}"><span class="muted small-text">${mmss(r.da)}</span> ${esc(r.testo)}</li>`).join('')}</ul>`) : '')
+      + sez('Oppure scegli le battute', `<div class="row">dalla <input type="number" min="0" max="${d.battute || 200}" value="${z.battute?.[0] ?? 0}" id="s2-b0" class="st-num"> alla
+        <input type="number" min="1" max="${d.battute || 200}" value="${z.battute?.[1] ?? 8}" id="s2-b1" class="st-num"><button class="small" data-pz="battute">Usa</button></div>
+        <p class="muted small-text">Il brano ha ${d.battute || '?'} battute a ${Math.round(d.bpm || 0)} BPM.</p>`);
+  }
+  // Parole del pezzo, una per una
+  const paroleDel = (p) => { const d = det[p.brano]; const pz = pezzoDi(p); if (!d?.parole || !pz) return []; return d.parole.filter((w) => w.da >= pz.da - 0.12 && w.a <= pz.a + 0.25); };
+  const modW = (p, i) => (p.parole || []).find((x) => x.i === i);
+  function paroleHtml(p) {
+    const ws = paroleDel(p);
+    if (!ws.length) return '<p class="muted small-text">In questo pezzo non ci sono parole riconosciute (oppure il testo non è ancora stato trascritto: serve il PC acceso).</p>';
+    const azioni = selW.size ? `<div class="s2-azioni">
+      <span class="muted small-text">${selW.size} ${selW.size === 1 ? 'parola' : 'parole'}</span>
+      <button class="chip" data-w="ascolta">▶</button>
+      <button class="chip" data-w="muto">🔇 Spegni / riaccendi</button>
+      <button class="chip" data-w="ripeti|2">×2</button><button class="chip" data-w="ripeti|3">×3</button><button class="chip" data-w="ripeti|4">×4</button><button class="chip" data-w="ripeti|0">×1</button>
+      <button class="chip" data-w="tono|-1">♭</button><button class="chip" data-w="tono|1">♯</button>
+      <button class="chip" data-w="sposta|-1">◀ ¼</button><button class="chip" data-w="sposta|1">¼ ▶</button>
+      <button class="chip" data-w="volume|-0.2">vol −</button><button class="chip" data-w="volume|0.2">vol +</button>
+      <button class="chip" data-w="eff|eco">◌ Eco</button><button class="chip" data-w="eff|riverbero">≋ Riverbero</button><button class="chip" data-w="eff|radio">📻 Radio</button><button class="chip" data-w="eff|distorsione">🔥 Sporca</button>
+      <button class="chip" data-w="solo">✂ Usa solo queste</button><button class="chip" data-w="reset">↺ Togli modifiche</button><button class="chip" data-w="nessuna">Deseleziona</button>
+    </div>` : '<p class="muted small-text">Tocca le parole per selezionarle (anche più di una), tieni premuto per ascoltarne una. Le modifiche si sentono nel remix finale; spegnere e volume anche qui.</p>';
+    return azioni + `<div class="s2-parole">${ws.map((w) => {
+      const m = modW(p, w.i) || {};
+      const segni = [m.ripeti > 1 ? `×${m.ripeti}` : '', m.tono ? (m.tono > 0 ? '+' : '') + m.tono : '', m.sposta ? '↔' : '', (m.effetti || []).map((e) => EF.ICONA[e.tipo]).join(''), m.volume && m.volume !== 1 ? `${Math.round(m.volume * 100)}%` : ''].filter(Boolean).join(' ');
+      return `<button class="s2-parola ${selW.has(w.i) ? 'sel' : ''} ${m.muto ? 'muto' : ''} ${segni ? 'mod' : ''}" data-parola="${w.i}">${esc(w.p)}${segni ? `<small>${esc(segni)}</small>` : ''}</button>`;
+    }).join('')}</div>`;
+  }
+  function posizioneHtml(b, p) {
+    const tono = (p.effetti || []).find((e) => e.tipo === 'tono')?.semitoni || 0;
+    return sez('Quando entra', `<div class="row"><span class="muted small-text">Dopo</span><button class="small" data-pos="entra|-1">−</button><b>${p.entra || 0} batt.</b><button class="small" data-pos="entra|1">+</button></div>`)
+      + sez('Quanto dura', `<div class="chips">${[0, 1, 2, 4, 8, 16].map((v) => `<button class="chip ${(p.per || 0) === v ? 'on' : ''}" data-per="${v}">${v ? v + ' batt.' : 'Tutta la sezione'}</button>`).join('')}</div>
+        <label class="check st-rip"><input type="checkbox" data-campo-p="ripeti" ${p.ripeti !== false ? 'checked' : ''}> Ripeti il pezzo per tutta la durata</label>`)
+      + sez('Spostamento fine', `<div class="row"><button class="small" data-pos="sposta|-1">◀ ¼</button><b>${(p.sposta || 0) > 0 ? '+' : ''}${p.sposta || 0}/4 di battito</b><button class="small" data-pos="sposta|1">¼ ▶</button></div>`)
+      + sez('Sinistra / destra', `<label class="st-slider">S <input type="range" min="-1" max="1" step="0.1" value="${p.pan || 0}" data-campo-p="pan"> D</label>`)
+      + sez('Tono di tutto il pezzo', `<div class="row"><button class="small" data-tono="-1">−</button><b>${tono > 0 ? '+' : ''}${tono} semitoni</b><button class="small" data-tono="1">+</button></div>`)
+      + sez('Spostalo in un\'altra sezione', `<div class="chips">${prog.blocchi.map((x) => `<button class="chip ${x === b ? 'on' : ''}" data-in-sezione="${esc(x.id)}">${esc(x.nome)}</button>`).join('')}</div>`);
+  }
+  function volumeHtml(p) {
+    return sez('Volume', `<label class="st-slider"><input type="range" min="0" max="1.5" step="0.05" value="${p.volume ?? 1}" data-campo-p="volume"> <b>${Math.round((p.volume ?? 1) * 100)}%</b></label>`)
+      + sez('Pezzo', `<div class="row"><button class="small" data-clip-az="ascolta">▶ Ascolta da solo</button>
+        <button class="small" data-clip-az="muto">${p.muto ? '🔈 Riaccendi' : '🔇 Spegni'}</button>
+        <button class="small" data-clip-az="tutte">Metti in tutte le sezioni</button>
+        <button class="small danger-t" data-clip-az="togli">Togli dal mix</button></div>`);
+  }
+
+  // ---------------- note cantate e colpi (chiesti al PC)
+  async function caricaAnalisi(tipo) {
+    const [, p] = clipDi(sel.id); const pz = pezzoDi(p); if (!pz) return;
+    const k = `${p.brano}|${p.parte}|${pz.da.toFixed(2)}|${pz.a.toFixed(2)}`;
+    let a = analisi.get(k);
+    if (!a) {
+      if (!online) { const el = document.getElementById(tipo === 'note' ? 's2-note' : 's2-colpi'); if (el) el.innerHTML = '<p class="muted small-text">Serve il PC acceso.</p>'; return; }
+      try { a = await dj.analisiPezzo(p.brano, p.parte, pz.da, pz.a); analisi.set(k, a); } catch { return; }
+    }
+    if (tipo === 'note') disegnaNote(p, a.note || []); else disegnaColpi(p, a.colpi || []);
+  }
+  function disegnaNote(p, note) {
+    const el = document.getElementById('s2-note'); if (!el) return;
+    if (!note.length) { el.innerHTML = '<p class="muted small-text">Nessuna nota cantata trovata in questo pezzo.</p>'; return; }
+    const mod = new Map((p.note || []).map((x) => [x.da.toFixed(3), x]));
+    const mi = Math.min(...note.map((n) => n.midi)) - 2, ma = Math.max(...note.map((n) => n.midi)) + 2;
+    const t0 = note[0].da, sc = 90;
+    const ws = paroleDel(p);
+    el.innerHTML = (selN.size ? `<div class="s2-azioni"><span class="muted small-text">${selN.size} ${selN.size === 1 ? 'nota' : 'note'}</span>
+        <button class="chip" data-n="ascolta">▶</button><button class="chip" data-n="-1">▼ semitono</button><button class="chip" data-n="1">▲ semitono</button>
+        <button class="chip" data-n="-12">▼ ottava</button><button class="chip" data-n="12">▲ ottava</button><button class="chip" data-n="0">↺ Riporta</button><button class="chip" data-n="nessuna">Deseleziona</button></div>`
+      : '<p class="muted small-text">Ogni rettangolo è una nota cantata. Toccale per sceglierle, poi alzale o abbassale. Si sente nel remix finale.</p><button class="chip" data-n="tutte">Seleziona tutte</button>')
+      + `<div class="s2-rullo"><div class="s2-rullo-tela" style="width:${(note.at(-1).a - t0) * sc + 60}px;height:${(ma - mi) * 9 + 40}px">
+        ${ws.map((w) => `<span class="s2-rullo-parola" style="left:${(w.da - t0) * sc}px">${esc(w.p)}</span>`).join('')}
+        ${note.map((n) => { const m = mod.get(n.da.toFixed(3)); const s = m?.semitoni || 0; return `<button class="s2-nota ${selN.has(n.da.toFixed(3)) ? 'sel' : ''} ${s ? 'mod' : ''}" data-nota="${n.da.toFixed(3)}" style="left:${(n.da - t0) * sc}px;width:${Math.max(10, (n.a - n.da) * sc)}px;top:${(ma - (n.midi + s)) * 9 + 22}px">${nomeNota(n.midi + s)}${s ? `<small>${s > 0 ? '+' : ''}${s}</small>` : ''}</button>`; }).join('')}
+      </div></div>`;
+    el._note = note;
+  }
+  function disegnaColpi(p, colpi) {
+    const el = document.getElementById('s2-colpi'); if (!el) return;
+    if (!colpi.length) { el.innerHTML = '<p class="muted small-text">Nessun colpo trovato in questo pezzo.</p>'; return; }
+    const mod = new Map((p.colpi || []).map((x) => [x.da.toFixed(3), x]));
+    const t0 = colpi[0].da, sc = 70;
+    el.innerHTML = (selC.size ? `<div class="s2-azioni"><span class="muted small-text">${selC.size} ${selC.size === 1 ? 'colpo' : 'colpi'}</span>
+        <button class="chip" data-c="ascolta">▶</button><button class="chip" data-c="muto">🔇 Spegni / riaccendi</button>
+        <button class="chip" data-c="ripeti|2">×2</button><button class="chip" data-c="ripeti|3">×3</button><button class="chip" data-c="ripeti|4">×4</button><button class="chip" data-c="ripeti|0">×1</button>
+        <button class="chip" data-c="volume|-0.25">vol −</button><button class="chip" data-c="volume|0.25">vol +</button>
+        <button class="chip" data-c="reset">↺ Togli modifiche</button><button class="chip" data-c="nessuna">Deseleziona</button></div>`
+      : '<p class="muted small-text">Ogni barra è un colpo o una nota. Toccali per sceglierli; tieni premuto per ascoltarne uno.</p>')
+      + `<div class="chips"><button class="chip" data-c="sel|1">Tutti</button><button class="chip" data-c="sel|2">Uno sì e uno no</button><button class="chip" data-c="sel|4">Uno ogni 4</button><button class="chip" data-c="sel|forti">Solo i forti</button></div>
+      <div class="s2-rullo"><div class="s2-colpi-tela" style="width:${(colpi.at(-1).a - t0) * sc + 30}px">
+        ${colpi.map((c, i) => { const m = mod.get(c.da.toFixed(3)) || {}; return `<button class="s2-colpo ${selC.has(c.da.toFixed(3)) ? 'sel' : ''} ${m.muto ? 'muto' : ''} ${m.ripeti > 1 || (m.volume && m.volume !== 1) ? 'mod' : ''}" data-colpo="${c.da.toFixed(3)}" style="left:${(c.da - t0) * sc}px;width:${Math.max(8, (c.a - c.da) * sc - 2)}px"><i style="height:${Math.round(20 + c.forza * 70)}%"></i>${m.ripeti > 1 ? `<small>×${m.ripeti}</small>` : ''}</button>`; }).join('')}
+      </div></div>`;
+    el._colpi = colpi;
+  }
+
+  // ---------------- modifiche a parole, note, colpi
+  const conClip = (fn, msg) => cambia((pr) => { for (const b of pr.blocchi) { const x = b.parti.find((y) => y.id === sel.id); if (x) fn(x, b); } }, msg);
+  function azioneParole(az) {
+    const [, p] = clipDi(sel.id);
+    const ws = paroleDel(p).filter((w) => selW.has(w.i));
+    if (az === 'nessuna') { selW.clear(); disegnaIspettore(); return; }
+    if (az === 'ascolta') { if (ws.length) suonaRegione(p.brano, 'vocals', ws[0].da, ws.at(-1).a); return; }
+    if (!ws.length) return;
+    if (az === 'solo') { conClip((x) => { x.pezzo = { da: ws[0].da, a: ws.at(-1).a }; }, 'Il pezzo ora sono solo queste parole'); selW.clear(); return; }
+    const [tipo, val] = az.split('|');
+    conClip((x) => {
+      x.parole = x.parole || [];
+      for (const w of ws) {
+        let m = x.parole.find((y) => y.i === w.i);
+        if (!m) { m = { i: w.i, p: w.p, da: w.da, a: w.a }; x.parole.push(m); }
+        if (tipo === 'muto') m.muto = !m.muto;
+        if (tipo === 'ripeti') m.ripeti = +val > 1 ? +val : undefined;
+        if (tipo === 'tono') m.tono = Math.max(-12, Math.min(12, (m.tono || 0) + +val)) || undefined;
+        if (tipo === 'sposta') m.sposta = Math.max(-8, Math.min(8, (m.sposta || 0) + +val)) || undefined;
+        if (tipo === 'volume') m.volume = Math.max(0, Math.min(2, Math.round(((m.volume ?? 1) + +val) * 100) / 100));
+        if (tipo === 'eff') { m.effetti = m.effetti || []; m.effetti = m.effetti.some((e) => e.tipo === val) ? m.effetti.filter((e) => e.tipo !== val) : [...m.effetti, { tipo: val, quanto: 0.6 }]; }
+        if (tipo === 'reset') Object.keys(m).forEach((kk) => { if (!['i', 'p', 'da', 'a'].includes(kk)) delete m[kk]; });
+      }
+      x.parole = x.parole.filter((m) => Object.keys(m).some((kk) => !['i', 'p', 'da', 'a'].includes(kk) && m[kk] !== undefined && m[kk] !== false && !(kk === 'volume' && m[kk] === 1) && !(Array.isArray(m[kk]) && !m[kk].length)));
+    });
+  }
+  function azioneNote(az) {
+    const el = document.getElementById('s2-note'); const note = el?._note || [];
+    if (az === 'nessuna') { selN.clear(); disegnaIspettore(); return; }
+    if (az === 'tutte') { note.forEach((n) => selN.add(n.da.toFixed(3))); disegnaIspettore(); return; }
+    const scelte = note.filter((n) => selN.has(n.da.toFixed(3)));
+    const [, p] = clipDi(sel.id);
+    if (az === 'ascolta') { if (scelte.length) suonaRegione(p.brano, 'vocals', scelte[0].da, scelte.at(-1).a); return; }
+    conClip((x) => {
+      x.note = x.note || [];
+      for (const n of scelte) {
+        let m = x.note.find((y) => y.da.toFixed(3) === n.da.toFixed(3));
+        if (!m) { m = { da: n.da, a: n.a, midi: n.midi, semitoni: 0 }; x.note.push(m); }
+        m.semitoni = +az === 0 ? 0 : Math.max(-12, Math.min(12, m.semitoni + +az));
+      }
+      x.note = x.note.filter((m) => m.semitoni);
+    });
+  }
+  function azioneColpi(az) {
+    const el = document.getElementById('s2-colpi'); const colpi = el?._colpi || [];
+    const [tipo, val] = az.split('|');
+    if (az === 'nessuna') { selC.clear(); disegnaIspettore(); return; }
+    if (tipo === 'sel') {
+      selC.clear();
+      colpi.forEach((c, i) => { if (val === 'forti' ? c.forza > 0.5 : i % +val === 0) selC.add(c.da.toFixed(3)); });
+      disegnaIspettore(); return;
+    }
+    const scelti = colpi.filter((c) => selC.has(c.da.toFixed(3)));
+    const [, p] = clipDi(sel.id);
+    if (az === 'ascolta') { if (scelti.length) suonaRegione(p.brano, p.parte, scelti[0].da, scelti.at(-1).a); return; }
+    conClip((x) => {
+      x.colpi = x.colpi || [];
+      for (const c of scelti) {
+        let m = x.colpi.find((y) => y.da.toFixed(3) === c.da.toFixed(3));
+        if (!m) { m = { da: c.da, a: c.a }; x.colpi.push(m); }
+        if (tipo === 'muto') m.muto = !m.muto;
+        if (tipo === 'ripeti') m.ripeti = +val > 1 ? +val : undefined;
+        if (tipo === 'volume') m.volume = Math.max(0, Math.min(2, Math.round(((m.volume ?? 1) + +val) * 100) / 100));
+        if (tipo === 'reset') { delete m.muto; delete m.ripeti; delete m.volume; }
+      }
+      x.colpi = x.colpi.filter((m) => m.muto || m.ripeti > 1 || (m.volume != null && m.volume !== 1));
+    });
+  }
+  // Ascolta solo una parola / nota / colpo (con un filo di margine)
+  async function suonaRegione(brano, parte, da, a) {
+    ferma(); sblocca();
+    const f = { da: Math.max(0, da - 0.05), a: a + 0.12 };
+    try {
+      const buf = await carica(brano, parte, f);
+      const c = audioCtx(); if (c.state === 'suspended') await c.resume();
+      const s0 = c.createBufferSource(); s0.buffer = buf; s0.connect(c.destination); s0.start(); suonano.push(s0);
+    } catch { toast('Per ascoltare serve il PC acceso'); }
+  }
+
+  // ---------------- eventi del pannello
+  function eventiPannello() {
+    const isp = document.getElementById('s2-isp');
+    isp.addEventListener('click', async (ev) => {
+      const t = ev.target;
+      const sch = t.closest('[data-scheda]');
+      if (sch) { scheda[tipoSel()] = sch.dataset.scheda; disegnaIspettore(); document.getElementById('s2-cont').scrollTop = 0; return; }
+      const az = t.closest('[data-azione]')?.dataset.azione;
+      if (az) { azione(az); return; }
+      const vb = t.closest('[data-vai-blocco]');
+      if (vb) { sel = { tipo: 'blocco', id: vb.dataset.vaiBlocco }; ridisegna(); scorriA(vb.dataset.vaiBlocco); return; }
+      if (t.closest('[data-parola]')) { const i = +t.closest('[data-parola]').dataset.parola; selW.has(i) ? selW.delete(i) : selW.add(i); disegnaIspettore(); return; }
+      if (t.closest('[data-w]')) { azioneParole(t.closest('[data-w]').dataset.w); return; }
+      if (t.closest('[data-nota]')) { const k = t.closest('[data-nota]').dataset.nota; selN.has(k) ? selN.delete(k) : selN.add(k); caricaAnalisi('note'); return; }
+      if (t.closest('[data-n]')) { azioneNote(t.closest('[data-n]').dataset.n); return; }
+      if (t.closest('[data-colpo]')) { const k = t.closest('[data-colpo]').dataset.colpo; selC.has(k) ? selC.delete(k) : selC.add(k); caricaAnalisi('colpi'); return; }
+      if (t.closest('[data-c]')) { azioneColpi(t.closest('[data-c]').dataset.c); return; }
+      // sezione
+      if (sel?.tipo === 'blocco') {
+        const b = blocco(sel.id);
+        const conB = (fn, msg) => cambia((pr) => fn(pr.blocchi.find((x) => x.id === b.id), pr), msg);
+        if (t.closest('[data-batt]')) { const d = +t.closest('[data-batt]').dataset.batt; conB((x) => { x.battute = Math.max(1, Math.min(128, x.battute + d)); }); return; }
+        if (t.closest('[data-base]')) { conB((x) => { x.base = t.closest('[data-base]').dataset.base; }); return; }
+        if (t.closest('[data-eff-sez]')) { const nuovi = EF.evento((b.effetti || []).filter((e) => e.tipo !== 'dissolvenza'), t, 'click'); if (nuovi) { const f = (b.effetti || []).filter((e) => e.tipo === 'dissolvenza'); conB((x) => { x.effetti = [...nuovi, ...f]; }); } return; }
+        if (t.closest('[data-suono]')) { const [tipo, dove] = t.closest('[data-suono]').dataset.suono.split('|'); conB((x) => { x.suoni = (x.suoni || []).filter((s) => s.tipo !== tipo); if (dove !== 'no') x.suoni.push({ tipo, dove, volume: 0.6 }); }); return; }
+        if (t.closest('[data-fade]')) { const [k, v] = t.closest('[data-fade]').dataset.fade.split('|'); conB((x) => { x.effetti = x.effetti || []; let f = x.effetti.find((e) => e.tipo === 'dissolvenza'); if (!f) { f = { tipo: 'dissolvenza' }; x.effetti.push(f); } f[k] = +v; if (!f.entrata_battute && !f.uscita_battute) x.effetti = x.effetti.filter((e) => e !== f); }); return; }
+        if (t.closest('[data-trans]')) { conB((x) => { x.transizione = t.closest('[data-trans]').dataset.trans; }); return; }
+        const sa = t.closest('[data-sezione]')?.dataset.sezione;
+        if (sa === 'ascolta') suona({ soloBlocco: b });
+        if (sa === 'rinomina') { const n = await askName('Nome della sezione', b.nome); if (n) conB((x) => { x.nome = n; }); }
+        if (sa === 'duplica') cambia((pr) => { const i = pr.blocchi.findIndex((x) => x.id === b.id); const c = JSON.parse(JSON.stringify(pr.blocchi[i])); c.id = uid(); c.parti.forEach((x) => { x.id = uid(); }); pr.blocchi.splice(i + 1, 0, c); sel = { tipo: 'blocco', id: c.id }; }, 'Sezione duplicata');
+        if (sa === 'sx' || sa === 'dx') cambia((pr) => { const i = pr.blocchi.findIndex((x) => x.id === b.id); const j = sa === 'sx' ? i - 1 : i + 1; [pr.blocchi[i], pr.blocchi[j]] = [pr.blocchi[j], pr.blocchi[i]]; });
+        if (sa === 'elimina' && await confirmSheet(`Eliminare la sezione “${b.nome}”?`, 'Elimina')) { sel = null; cambia((pr) => { pr.blocchi = pr.blocchi.filter((x) => x.id !== b.id); }, 'Sezione eliminata'); }
         return;
       }
-      const parte = ev.target.closest('.st-blocchi .st-parte');
-      const testa = ev.target.closest('.st-testa');
-      if (!parte && !testa) return;
-      const el = parte || testa;
-      premuto = { el, tipo: parte ? 'parte' : 'blocco', id: parte ? parte.dataset.parte : testa.dataset.testa, x: ev.clientX, y: ev.clientY, stato: 'attesa' };
-      premuto.timer = setTimeout(() => {
-        if (!premuto || premuto.stato !== 'attesa') return;
-        premuto.stato = 'ascolto';
-        el.classList.add('premuto');
-        navigator.vibrate?.(10);
-        if (premuto.tipo === 'parte') { const [b, p] = parteCon(premuto.id); suona({ soloBlocco: b, soloParte: p }); }
-        else suona({ soloBlocco: blocco(premuto.id) });
+      // cella vuota: metti la traccia in questa sezione
+      if (sel?.tipo === 'cella' && t.closest('[data-metti]')) {
+        const v = t.closest('[data-metti]').dataset.metti;
+        const [brano, parte] = sel.corsia.split('|');
+        const pezzo = v === 'tutto' ? null : v.startsWith('zona:') ? { zona: v.slice(5) } : { voce: v };
+        const nuovo = { id: uid(), brano, parte, pezzo, volume: parte === 'vocals' ? 1.1 : 0.9, effetti: [], ripeti: true };
+        const bid = sel.id;
+        cambia((pr) => { pr.blocchi.find((x) => x.id === bid).parti.push(nuovo); }, 'Pezzo aggiunto ✓');
+        sel = { tipo: 'clip', id: nuovo.id }; ridisegna();
+        return;
+      }
+      // pezzo selezionato
+      if (sel?.tipo === 'clip') {
+        const [b, p] = clipDi(sel.id);
+        const z = t.closest('[data-pz]');
+        if (z) {
+          const v = z.dataset.pz;
+          conClip((x) => {
+            if (v === 'tutto') x.pezzo = null;
+            else if (v === 'battute') { const a0 = +document.getElementById('s2-b0').value, a1 = +document.getElementById('s2-b1').value; if (a1 > a0) x.pezzo = { battute: [a0, a1] }; }
+            else { const [k, n] = v.split(':'); x.pezzo = { [k]: n }; }
+          });
+          return;
+        }
+        const rg = t.closest('[data-riga]');
+        if (rg) {
+          const d = det[p.brano]; const i = +rg.dataset.riga;
+          if (!rg.parentElement._prima && rg.parentElement._prima !== 0) { rg.parentElement._prima = i; rg.classList.add('sel'); toast('Ora tocca l\'ultima frase', 1500); return; }
+          const a0 = Math.min(rg.parentElement._prima, i), a1 = Math.max(rg.parentElement._prima, i);
+          conClip((x) => { x.pezzo = { da: d.righe[a0].da, a: d.righe[a1].a }; }, 'Frasi scelte ✓');
+          return;
+        }
+        if (t.closest('[data-eff-clip]')) { const tono = (p.effetti || []).filter((e) => e.tipo === 'tono'); const nuovi = EF.evento((p.effetti || []).filter((e) => e.tipo !== 'tono'), t, 'click'); if (nuovi) conClip((x) => { x.effetti = [...nuovi, ...tono]; }); return; }
+        const ps = t.closest('[data-pos]');
+        if (ps) { const [k, d] = ps.dataset.pos.split('|'); conClip((x, bb) => { const lim = k === 'entra' ? [0, bb.battute - 1] : [-8, 8]; x[k] = Math.max(lim[0], Math.min(lim[1], (x[k] || 0) + +d)); if (!x[k]) delete x[k]; }); return; }
+        if (t.closest('[data-per]')) { const v = +t.closest('[data-per]').dataset.per; conClip((x) => { if (v) x.per = v; else delete x.per; }); return; }
+        if (t.closest('[data-tono]')) { const d = +t.closest('[data-tono]').dataset.tono; conClip((x) => { const cur = (x.effetti || []).find((e) => e.tipo === 'tono')?.semitoni || 0; x.effetti = (x.effetti || []).filter((e) => e.tipo !== 'tono'); const nv = Math.max(-12, Math.min(12, cur + d)); if (nv) x.effetti.push({ tipo: 'tono', semitoni: nv }); }); return; }
+        if (t.closest('[data-in-sezione]')) { const dest = t.closest('[data-in-sezione]').dataset.inSezione; if (dest !== b.id) cambia((pr) => { let m; pr.blocchi.forEach((x) => { const i = x.parti.findIndex((y) => y.id === p.id); if (i >= 0) m = x.parti.splice(i, 1)[0]; }); pr.blocchi.find((x) => x.id === dest).parti.push(m); }, 'Spostato'); return; }
+        const ca = t.closest('[data-clip-az]')?.dataset.clipAz;
+        if (ca === 'ascolta') suona({ soloBlocco: b, soloParte: p });
+        if (ca === 'muto') conClip((x) => { x.muto = !x.muto; });
+        if (ca === 'tutte') cambia((pr) => pr.blocchi.forEach((x) => { if (x.id !== b.id && !x.parti.some((y) => y.brano === p.brano && y.parte === p.parte)) x.parti.push({ ...JSON.parse(JSON.stringify(p)), id: uid() }); }), 'Messo in tutte le sezioni');
+        if (ca === 'togli') { sel = null; cambia((pr) => pr.blocchi.forEach((x) => { x.parti = x.parti.filter((y) => y.id !== p.id); }), 'Pezzo tolto (↶ per annullare)'); }
+      }
+    });
+    isp.addEventListener('change', (ev) => {
+      const t = ev.target;
+      if (sel?.tipo === 'blocco') {
+        if (t.dataset.campoB) cambia((pr) => { pr.blocchi.find((x) => x.id === sel.id)[t.dataset.campoB] = +t.value; });
+        if (t.dataset.suonoVol) cambia((pr) => { const s = (pr.blocchi.find((x) => x.id === sel.id).suoni || []).find((x) => x.tipo === t.dataset.suonoVol); if (s) s.volume = +t.value; });
+        if (t.closest('[data-eff-sez]')) { const b = blocco(sel.id); const nuovi = EF.evento((b.effetti || []).filter((e) => e.tipo !== 'dissolvenza'), t, 'change'); if (nuovi) { const f = (b.effetti || []).filter((e) => e.tipo === 'dissolvenza'); cambia((pr) => { pr.blocchi.find((x) => x.id === sel.id).effetti = [...nuovi, ...f]; }); } }
+      }
+      if (sel?.tipo === 'clip') {
+        if (t.dataset.campoP === 'ripeti') conClip((x) => { x.ripeti = t.checked; });
+        else if (t.dataset.campoP) conClip((x) => { x[t.dataset.campoP] = +t.value; if (t.dataset.campoP === 'pan' && !x.pan) delete x.pan; });
+        if (t.closest('[data-eff-clip]')) { const [, p] = clipDi(sel.id); const tono = (p.effetti || []).filter((e) => e.tipo === 'tono'); const nuovi = EF.evento((p.effetti || []).filter((e) => e.tipo !== 'tono'), t, 'change'); if (nuovi) conClip((x) => { x.effetti = [...nuovi, ...tono]; }); }
+      }
+    });
+    isp.addEventListener('toggle', (ev) => { const d = ev.target; if (d instanceof HTMLDetailsElement && d.dataset.gruppo) { const k = (d.closest('[data-eff-sez]') ? 'b' : 'p') + d.dataset.gruppo; d.open ? aperti.add(k) : aperti.delete(k); } }, true);
+    // tieni premuto una parola o un colpo = ascoltalo
+    let timer = null;
+    isp.addEventListener('pointerdown', (ev) => {
+      const w = ev.target.closest('[data-parola], [data-colpo]'); if (!w) return;
+      timer = setTimeout(() => {
+        timer = 'ok';
+        const [, p] = clipDi(sel.id);
+        if (w.dataset.parola) { const x = paroleDel(p).find((y) => y.i === +w.dataset.parola); if (x) suonaRegione(p.brano, 'vocals', x.da, x.a); }
+        else { const c = (document.getElementById('s2-colpi')?._colpi || []).find((y) => y.da.toFixed(3) === w.dataset.colpo); if (c) suonaRegione(p.brano, p.parte, c.da, c.a); }
       }, 380);
     });
-    root.addEventListener('pointermove', (ev) => {
+    const fine = (ev) => { if (timer === 'ok') { ev.preventDefault(); ev.stopPropagation(); } clearTimeout(timer); setTimeout(() => { timer = null; }, 50); };
+    isp.addEventListener('pointerup', fine, true);
+    isp.addEventListener('click', (ev) => { if (timer === 'ok') { ev.stopPropagation(); ev.preventDefault(); } }, true);
+    // maniglia: trascina per allargare/stringere il pannello
+    const man = document.getElementById('s2-man');
+    man.addEventListener('pointerdown', (ev) => {
+      man.setPointerCapture(ev.pointerId);
+      const y0 = ev.clientY, h0 = altezza;
+      const muovi = (e) => { altezza = Math.max(150, Math.min(innerHeight - 160, h0 - (e.clientY - y0))); isp.style.height = altezza + 'px'; };
+      const su = () => { man.removeEventListener('pointermove', muovi); localStorage.setItem('sp_s2_h', altezza); };
+      man.addEventListener('pointermove', muovi);
+      man.addEventListener('pointerup', su, { once: true });
+      man.addEventListener('pointercancel', su, { once: true });
+    });
+  }
+  const scorriA = (bid) => { const el = document.querySelector(`.s2-sez[data-blocco="${bid}"]`); const sc = document.getElementById('s2-scroll'); if (el && sc) sc.scrollTo({ left: Math.max(0, el.offsetLeft - 40), behavior: 'smooth' }); };
+
+  async function azione(az) {
+    if (az === 'esci') { ferma(); document.body.classList.remove('s2-attivo'); location.hash = '#/remix'; }
+    if (az === 'rinomina') { const n = await askName('Nome del mix', prog.nome || ''); if (n) cambia((pr) => { pr.nome = n; }); }
+    if (az === 'tempo') apriTempo();
+    if (az === 'menu') apriMenu();
+    if (az === 'crea') crea();
+    if (az === 'play') { if (suonano.length) ferma(); else suona({ daBlocco: sel?.tipo === 'blocco' ? Math.max(0, prog.blocchi.findIndex((b) => b.id === sel.id)) : 0 }); }
+    if (az === 'cassetto') apriCassetto();
+    if (az === 'annulla') annulla();
+    if (az === 'rifai') rifai();
+    if (az === 'claude') chiediClaude();
+    if (az === 'desel') { sel = null; selW.clear(); selC.clear(); selN.clear(); ridisegna(); }
+    if (az === 'nuovo-blocco') { const nb = { id: uid(), nome: `Sezione ${prog.blocchi.length + 1}`, battute: 8, base: 'pieno', vol_base: 0.9, effetti: [], parti: [] }; cambia((pr) => pr.blocchi.push(nb), 'Sezione aggiunta'); sel = { tipo: 'blocco', id: nb.id }; ridisegna(); scorriA(nb.id); }
+  }
+
+  // ---------------- gesti sulla linea del tempo
+  function gesti() {
+    const s2 = document.getElementById('s2');
+    s2.addEventListener('click', (ev) => { const az = ev.target.closest('.s2-top [data-azione]')?.dataset.azione; if (az) azione(az); });
+    eventiPannello();
+    const sc = document.getElementById('s2-scroll');
+    const dita = new Map();
+    let p = null, pizzico = null, fantasma = null;
+    const sotto = (x, y) => { const el = document.elementFromPoint(x, y); return { sez: el?.closest('.s2-sez, .s2-cella, .s2-clip.base')?.dataset.blocco || el?.closest('.s2-cella')?.dataset.cella, el }; };
+    const bloccoA = (x) => { const r = sc.getBoundingClientRect(); const xx = x - r.left + sc.scrollLeft - 96; const [ini] = inizi(); let id = null; for (const b of prog.blocchi) { if (xx >= ini.get(b.id) * zoom) id = b.id; } return id; };
+    sc.addEventListener('pointerdown', (ev) => {
+      dita.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (dita.size === 2) { clearTimeout(p?.timer); p = null; const [a, b] = [...dita.values()]; pizzico = { d0: Math.abs(a.x - b.x) || 1, z0: zoom }; return; }
+      const bordo = ev.target.closest('[data-bordo]');
+      if (bordo) {
+        ev.preventDefault();
+        const b = blocco(bordo.dataset.bordo);
+        p = { tipo: 'bordo', id: b.id, x: ev.clientX, n0: b.battute, stato: 'bordo' };
+        sc.setPointerCapture(ev.pointerId);
+        return;
+      }
+      const clip = ev.target.closest('.s2-clip:not(.base)'), sezE = ev.target.closest('.s2-sez'), cella = ev.target.closest('.s2-cella'), base = ev.target.closest('.s2-clip.base');
+      const el = clip || sezE || base || cella; if (!el) return;
+      p = { el, tipo: clip ? 'clip' : (sezE || base) ? 'blocco' : 'cella', id: clip ? clip.dataset.clip : (sezE || base) ? (sezE || base).dataset.blocco : cella.dataset.cella, corsia: cella?.dataset.corsia, x: ev.clientX, y: ev.clientY, stato: 'attesa' };
+      if (p.tipo === 'cella') return;
+      p.timer = setTimeout(() => {
+        if (!p || p.stato !== 'attesa') return;
+        p.stato = 'ascolto'; el.classList.add('premuto'); navigator.vibrate?.(10);
+        if (p.tipo === 'clip') { const [b, x] = clipDi(p.id); suona({ soloBlocco: b, soloParte: x }); } else suona({ soloBlocco: blocco(p.id) });
+      }, 380);
+    });
+    sc.addEventListener('pointermove', (ev) => {
       const d = dita.get(ev.pointerId); if (!d) return;
       d.x = ev.clientX; d.y = ev.clientY;
-      if (dita.size === 2 && pizzico) {
+      if (pizzico && dita.size === 2) {
         const [a, b] = [...dita.values()];
-        const r = Math.hypot(a.x - b.x, a.y - b.y) / pizzico.d0;
-        const n = Math.max(2, Math.min(64, Math.round((pizzico.n0 * r) / 2) * 2));
-        pizzico.n = n;
-        const lab = document.querySelector(`[data-batt="${pizzico.id}"]`); if (lab) lab.textContent = `${n} batt.`;
+        zoom = Math.max(8, Math.min(90, Math.round(pizzico.z0 * Math.abs(a.x - b.x) / pizzico.d0)));
+        document.querySelector('.s2-tela')?.style.setProperty('--px', zoom + 'px');
+        disegnaLinea(); return;
+      }
+      if (!p) return;
+      if (p.stato === 'bordo') {
+        const n = Math.max(1, Math.min(128, Math.round(p.n0 + (ev.clientX - p.x) / zoom)));
+        p.n = n;
+        const el = document.querySelector(`.s2-sez[data-blocco="${p.id}"]`);
+        if (el) { el.style.width = n * zoom + 'px'; el.querySelector('small').textContent = n; }
         return;
       }
-      if (!premuto) return;
-      const dx = ev.clientX - premuto.x, dy = ev.clientY - premuto.y;
-      if (premuto.stato === 'attesa' && Math.hypot(dx, dy) > 10) {
-        clearTimeout(premuto.timer);
-        premuto.stato = Math.abs(dx) > Math.abs(dy) * 1.5 && premuto.tipo === 'parte' ? 'scorri' : 'nulla';
-      }
-      if (premuto.stato === 'ascolto' && Math.hypot(dx, dy) > 14) {
-        ferma();
-        premuto.stato = 'trascina';
-        fantasma = premuto.el.cloneNode(true);
-        fantasma.classList.add('st-fantasma');
+      const dx = ev.clientX - p.x, dy = ev.clientY - p.y;
+      if (p.stato === 'attesa' && Math.hypot(dx, dy) > 10) { clearTimeout(p.timer); p.stato = 'scorre'; }
+      if (p.stato === 'ascolto' && Math.hypot(dx, dy) > 12) {
+        ferma(); p.stato = 'trascina';
+        fantasma = p.el.cloneNode(true); fantasma.classList.add('st-fantasma'); fantasma.style.width = Math.min(220, p.el.offsetWidth) + 'px';
         document.body.appendChild(fantasma);
       }
-      if (premuto.stato === 'trascina' && fantasma) {
-        fantasma.style.transform = `translate(${ev.clientX - 40}px, ${ev.clientY - 20}px)`;
-        // vicino ai bordi la pagina scorre da sola, per arrivare ai blocchi fuori schermo
-        const h = window.innerHeight;
-        if (ev.clientY < 130) window.scrollBy(0, -Math.max(4, (130 - ev.clientY) / 4));
-        else if (ev.clientY > h - 150) window.scrollBy(0, Math.max(4, (ev.clientY - (h - 150)) / 4));
-        document.querySelectorAll('.st-blocco').forEach((x) => x.classList.toggle('sopra', x === sopra(ev.clientX, ev.clientY)));
+      if (p.stato === 'trascina' && fantasma) {
+        fantasma.style.transform = `translate(${ev.clientX - 30}px, ${ev.clientY - 20}px)`;
+        const dest = bloccoA(ev.clientX);
+        document.querySelectorAll('.s2-sez').forEach((x) => x.classList.toggle('sopra', x.dataset.blocco === dest));
+        const r = sc.getBoundingClientRect();
+        if (ev.clientX > r.right - 40) sc.scrollLeft += 12; else if (ev.clientX < r.left + 110) sc.scrollLeft -= 12;
       }
-      if (premuto.stato === 'scorri') premuto.el.style.transform = `translateX(${Math.max(-80, Math.min(80, dx))}px)`;
     });
-    // durante il trascinamento la pagina non deve scorrere
-    root.addEventListener('touchmove', (ev) => { if (premuto && (premuto.stato === 'trascina' || premuto.stato === 'ascolto' || premuto.stato === 'scorri') || pizzico) ev.preventDefault(); }, { passive: false });
+    sc.addEventListener('touchmove', (ev) => { if (pizzico || (p && ['trascina', 'ascolto', 'bordo'].includes(p.stato))) ev.preventDefault(); }, { passive: false });
     const finisci = (ev) => {
-      const d = dita.get(ev.pointerId);
       dita.delete(ev.pointerId);
-      if (pizzico && dita.size < 2) {
-        const pz = pizzico; pizzico = null;
-        if (pz.n && pz.n !== pz.n0) cambia((pr) => { const b = pr.blocchi.find((x) => x.id === pz.id); if (b) b.battute = pz.n; }, `${pz.n} battute`);
-        if (d && dueDita) {
-          const dx = d.x - d.x0;
-          if (Math.abs(dx) > 70 && (!pz.n || pz.n === pz.n0)) { dx < 0 ? annulla() : rifai(); }
-        }
-        dueDita = null;
-        return;
-      }
-      if (dueDita && dita.size === 0) {
-        if (d) { const dx = d.x - d.x0; if (Math.abs(dx) > 70) dx < 0 ? annulla() : rifai(); }
-        dueDita = null;
-        return;
-      }
-      if (!premuto) return;
-      const p = premuto; premuto = null;
-      clearTimeout(p.timer);
-      p.el.classList.remove('premuto');
-      if (p.stato === 'ascolto') { ferma(); return; }
-      if (p.stato === 'trascina') {
+      if (pizzico) { if (dita.size < 2) { pizzico = null; localStorage.setItem('sp_s2_zoom', zoom); } return; }
+      if (!p) return;
+      const q = p; p = null;
+      clearTimeout(q.timer);
+      q.el?.classList.remove('premuto');
+      if (q.stato === 'bordo') { if (q.n && q.n !== q.n0) cambia((pr) => { pr.blocchi.find((x) => x.id === q.id).battute = q.n; }, `${q.n} battute`); return; }
+      if (q.stato === 'ascolto') { ferma(); return; }
+      if (q.stato === 'trascina') {
         fantasma?.remove(); fantasma = null;
-        document.querySelectorAll('.st-blocco.sopra').forEach((x) => x.classList.remove('sopra'));
-        const dest = sopra(ev.clientX, ev.clientY)?.dataset.blocco;
-        if (!dest) return;
-        if (p.tipo === 'parte') cambia((pr) => {
-          let mossa; pr.blocchi.forEach((b) => { const i = b.parti.findIndex((x) => x.id === p.id); if (i >= 0) mossa = b.parti.splice(i, 1)[0]; });
-          if (mossa) pr.blocchi.find((b) => b.id === dest).parti.push(mossa);
-        }, 'Parte spostata');
-        else if (dest !== p.id) cambia((pr) => {
-          const i = pr.blocchi.findIndex((b) => b.id === p.id); const [b] = pr.blocchi.splice(i, 1);
-          pr.blocchi.splice(pr.blocchi.findIndex((x) => x.id === dest), 0, b);
-        }, 'Blocco spostato');
+        document.querySelectorAll('.s2-sez.sopra').forEach((x) => x.classList.remove('sopra'));
+        const dest = bloccoA(ev.clientX); if (!dest) return;
+        if (q.tipo === 'clip') { const [b] = clipDi(q.id); if (dest !== b.id) cambia((pr) => { let m; pr.blocchi.forEach((x) => { const i = x.parti.findIndex((y) => y.id === q.id); if (i >= 0) m = x.parti.splice(i, 1)[0]; }); pr.blocchi.find((x) => x.id === dest).parti.push(m); }, 'Pezzo spostato'); }
+        else if (q.tipo === 'blocco' && dest !== q.id) cambia((pr) => { const i = pr.blocchi.findIndex((x) => x.id === q.id); const [bb] = pr.blocchi.splice(i, 1); pr.blocchi.splice(pr.blocchi.findIndex((x) => x.id === dest), 0, bb); }, 'Sezione spostata');
         return;
       }
-      if (p.stato === 'scorri') {
-        const dx = ev.clientX - p.x;
-        p.el.style.transform = '';
-        if (Math.abs(dx) > 50) cambia((pr) => { pr.blocchi.forEach((b) => b.parti.forEach((x) => { if (x.id === p.id) x.muto = dx < 0; })); }, dx < 0 ? 'Parte spenta (scorri a destra per rimetterla)' : 'Parte rimessa');
-        return;
-      }
-      if (p.stato !== 'attesa') return;
-      if (inserisci) return;          // si sta mettendo una parte: il tocco serve solo a scegliere il blocco
-      // tocco semplice / doppio tocco
-      const ora = Date.now();
-      if (p.tipo === 'blocco' && ultimoTocco.id === p.id && ora - ultimoTocco.t < 320) {
-        ultimoTocco = { id: null, t: 0 };
-        cambia((pr) => { const i = pr.blocchi.findIndex((b) => b.id === p.id); const copia = JSON.parse(JSON.stringify(pr.blocchi[i])); copia.id = uid(); copia.parti.forEach((x) => { x.id = uid(); }); pr.blocchi.splice(i + 1, 0, copia); }, 'Blocco duplicato');
-        return;
-      }
-      ultimoTocco = { id: p.id, t: ora };
-      if (p.tipo === 'parte') apriParte(p.id);
-      else setTimeout(() => { if (ultimoTocco.id === p.id && Date.now() - ultimoTocco.t >= 300) { aperto = aperto === p.id ? null : p.id; disegna(); } }, 330);
+      if (q.stato !== 'attesa') return;
+      // tocco: seleziona subito (niente attese)
+      if (q.tipo === 'clip') sel = { tipo: 'clip', id: q.id };
+      else if (q.tipo === 'blocco') sel = { tipo: 'blocco', id: q.id };
+      else sel = { tipo: 'cella', id: q.id, corsia: q.corsia };
+      selW.clear(); selC.clear(); selN.clear();
+      ridisegna();
     };
-    root.addEventListener('pointerup', finisci);
-    root.addEventListener('pointercancel', (ev) => { dita.delete(ev.pointerId); if (premuto?.stato === 'ascolto') ferma(); fantasma?.remove(); fantasma = null; premuto = null; pizzico = null; });
-    root.addEventListener('contextmenu', (ev) => ev.preventDefault());
-
-    // tocchi su pulsanti
-    root.addEventListener('click', async (ev) => {
-      const t = ev.target;
-      const bersaglio = inserisci && t.closest('.st-blocco');
-      if (bersaglio && !t.closest('button')) {
-        const ins = inserisci; inserisci = null;
-        cambia((pr) => pr.blocchi.find((b) => b.id === bersaglio.dataset.blocco).parti.push({ id: uid(), brano: ins.brano, parte: ins.parte, pezzo: ins.pezzo, volume: ins.parte === 'vocals' ? 1.1 : 0.9, effetti: [], ripeti: true }), 'Parte aggiunta ✓');
-        return;
-      }
-      const az = t.closest('[data-azione]')?.dataset.azione;
-      if (az === 'esci') { ferma(); location.hash = '#/remix'; }
-      if (az === 'rinomina') { const n = await askName('Nome del mix', prog.nome || ''); document.body.classList.remove('no-scroll'); if (n) cambia((pr) => { pr.nome = n; }); }
-      if (az === 'tempo') apriTempo();
-      if (az === 'menu') apriMenu();
-      if (az === 'crea') crea();
-      if (az === 'play') { if (suonano.length) ferma(); else suona({ daBlocco: Math.max(0, prog.blocchi.findIndex((b) => b.id === aperto)) }); }
-      if (az === 'cassetto') apriCassetto();
-      if (az === 'annulla') annulla();
-      if (az === 'rifai') rifai();
-      if (az === 'claude') chiediClaude();
-      if (az === 'annulla-ins') { inserisci = null; disegna(); }
-      if (az === 'nuovo-blocco') cambia((pr) => pr.blocchi.push({ id: uid(), nome: `Blocco ${pr.blocchi.length + 1}`, battute: 8, base: 'pieno', vol_base: 0.9, effetti: [], parti: [] }), 'Blocco aggiunto');
-      const b = t.closest('[data-b]')?.dataset.b;
-      if (t.closest('[data-batt-meno]')) cambia((pr) => { const x = pr.blocchi.find((y) => y.id === t.closest('[data-batt-meno]').dataset.battMeno); x.battute = Math.max(2, x.battute - 2); });
-      if (t.closest('[data-batt-piu]')) cambia((pr) => { const x = pr.blocchi.find((y) => y.id === t.closest('[data-batt-piu]').dataset.battPiu); x.battute = Math.min(64, x.battute + 2); });
-      if (t.closest('[data-base]')) cambia((pr) => { pr.blocchi.find((y) => y.id === b).base = t.closest('[data-base]').dataset.base; });
-      const eb = t.closest('[data-eff-blocco]');
-      if (eb) { const nuovi = EF.evento(blocco(eb.dataset.effBlocco).effetti, t, 'click'); if (nuovi) { cambia((pr) => { pr.blocchi.find((y) => y.id === eb.dataset.effBlocco).effetti = nuovi; }); return; } }
-      if (t.closest('[data-suono]')) {
-        const tipo = t.closest('[data-suono]').dataset.suono;
-        cambia((pr) => { const x = pr.blocchi.find((y) => y.id === b); x.suoni = x.suoni || []; const c = x.suoni.find((y) => y.tipo === tipo);
-          if (!c) x.suoni.push({ tipo, dove: 'inizio' }); else if (c.dove === 'inizio') c.dove = 'fine'; else x.suoni = x.suoni.filter((y) => y !== c); });
-      }
-      if (t.closest('[data-fade]')) {
-        const [k, v] = t.closest('[data-fade]').dataset.fade.split('|');
-        cambia((pr) => { const x = pr.blocchi.find((y) => y.id === b); x.effetti = x.effetti || []; let f = x.effetti.find((e) => e.tipo === 'dissolvenza');
-          if (!f) { f = { tipo: 'dissolvenza' }; x.effetti.push(f); } f[k] = +v; if (!f.entrata_battute && !f.uscita_battute) x.effetti = x.effetti.filter((e) => e !== f); });
-      }
-      if (t.closest('[data-trans]')) cambia((pr) => { pr.blocchi.find((y) => y.id === b).transizione = t.closest('[data-trans]').dataset.trans; });
-      const ab = t.closest('[data-azione-b]')?.dataset.azioneB;
-      if (ab === 'ascolta') suona({ soloBlocco: blocco(b) });
-      if (ab === 'rinomina') { const n = await askName('Nome del blocco', blocco(b).nome); document.body.classList.remove('no-scroll'); if (n) cambia((pr) => { pr.blocchi.find((y) => y.id === b).nome = n; }); }
-      if (ab === 'duplica') cambia((pr) => { const i = pr.blocchi.findIndex((y) => y.id === b); const c = JSON.parse(JSON.stringify(pr.blocchi[i])); c.id = uid(); c.parti.forEach((x) => { x.id = uid(); }); pr.blocchi.splice(i + 1, 0, c); }, 'Blocco duplicato');
-      if (ab === 'su' || ab === 'giu') cambia((pr) => { const i = pr.blocchi.findIndex((y) => y.id === b); const j = ab === 'su' ? i - 1 : i + 1; [pr.blocchi[i], pr.blocchi[j]] = [pr.blocchi[j], pr.blocchi[i]]; });
-      if (ab === 'elimina' && await confirmSheet(`Eliminare il blocco “${blocco(b).nome}”?`, 'Elimina')) { aperto = null; cambia((pr) => { pr.blocchi = pr.blocchi.filter((y) => y.id !== b); }, 'Blocco eliminato'); }
-    });
-    root.addEventListener('change', (ev) => {
-      const t = ev.target;
-      if (t.dataset.volbase) cambia((pr) => { pr.blocchi.find((y) => y.id === t.dataset.volbase).vol_base = +t.value; });
-      if (t.dataset.volblocco) cambia((pr) => { pr.blocchi.find((y) => y.id === t.dataset.volblocco).volume = +t.value; });
-      const eb = t.closest('[data-eff-blocco]');
-      if (eb) { const nuovi = EF.evento(blocco(eb.dataset.effBlocco).effetti, t, 'change'); if (nuovi) cambia((pr) => { pr.blocchi.find((y) => y.id === eb.dataset.effBlocco).effetti = nuovi; }); }
-    });
-    // le sezioni aperte/chiuse dei pannelli restano come le lasci
-    root.addEventListener('toggle', (ev) => {
-      const d = ev.target; if (!(d instanceof HTMLDetailsElement)) return;
-      const k = d.dataset.sez || (d.dataset.gruppo ? 'b' + d.dataset.gruppo : null); if (!k) return;
-      d.open ? sezAperte.add(k) : sezAperte.delete(k);
-    }, true);
+    sc.addEventListener('pointerup', finisci);
+    sc.addEventListener('pointercancel', (ev) => { dita.delete(ev.pointerId); if (p?.stato === 'ascolto') ferma(); fantasma?.remove(); fantasma = null; p = null; pizzico = null; });
+    s2.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    s2.addEventListener('selectstart', (ev) => { if (!ev.target.closest('input, textarea')) ev.preventDefault(); });
   }
 
   salvaLocale(prog);
-  disegna();
+  ridisegna();
   document.addEventListener('touchend', sblocca, { once: true, capture: true });
   document.addEventListener('click', sblocca, { once: true, capture: true });
   if (online) setTimeout(() => prepara(), 400);
-  // girando il telefono la linea del tempo riparte dall'inizio
-  const gira = () => { if (!stillHere()) { window.removeEventListener('orientationchange', gira); window.removeEventListener('resize', giraR); return; } window.scrollTo(0, 0); document.getElementById('st-blocchi')?.scrollTo(0, 0); };
-  let ultimaOr = innerWidth > innerHeight;
-  const giraR = () => { const o = innerWidth > innerHeight; if (o !== ultimaOr) { ultimaOr = o; gira(); } };
-  window.addEventListener('orientationchange', gira);
-  window.addEventListener('resize', giraR);
-  window.addEventListener('hashchange', ferma, { once: true });
+  const via = () => { if (!stillHere()) { ferma(); document.body.classList.remove('s2-attivo'); window.removeEventListener('hashchange', via); } };
+  window.addEventListener('hashchange', via);
 }

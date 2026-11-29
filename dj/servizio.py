@@ -283,8 +283,67 @@ def dettagli(bid: str) -> dict:
     try:
         dv = voce.analizza_voce(b, a)
         out.update(ritornello=dv.get("ritornello"), strofe=dv.get("strofe", []), righe=dv.get("righe", [])[:200])
+        from motore import testo
+        tx = testo.trascrivi(b)
+        out["parole"] = [{"i": i, "p": w["p"], "da": w["da"], "a": w["a"]} for i, w in enumerate(tx.get("parole", []))]
     except Exception as e:
         out.update(ritornello=None, strofe=[], righe=[], errore_voce=str(e)[:120])
+    return out
+
+
+def analisi_pezzo(bid: str, parte: str, da: float, a: float) -> dict:
+    """Per un pezzo: le note cantate (voce) oppure i colpi/note (strumenti), con i tempi del brano originale."""
+    import numpy as np
+    import librosa
+    from motore import stem
+    from motore.percorsi import ANALISI as AN
+    b = next((x for x in libreria.leggi_indice() if x["id"] == bid), None)
+    if not b or a <= da:
+        return {"note": [], "colpi": []}
+    da, a = max(0.0, round(da, 2)), round(a, 2)
+    cart = AN / "pezzi"
+    cart.mkdir(exist_ok=True)
+    f = cart / f"{bid}.{parte}.{da:.2f}-{a:.2f}.json"
+    if f.exists():
+        return json.loads(f.read_text(encoding="utf-8"))
+    sr = 22050
+    if parte == "mix":
+        y, _ = librosa.load(str(libreria.percorso(b)), sr=sr, mono=True, offset=da, duration=a - da)
+    else:
+        stem.separa(b)
+        y, _ = librosa.load(str(stem.cartella(b) / f"{parte}.flac"), sr=sr, mono=True, offset=da, duration=a - da)
+    out = {"note": [], "colpi": []}
+    if parte == "vocals":
+        f0, voiced, _ = librosa.pyin(y, fmin=70, fmax=1000, sr=sr, frame_length=2048, hop_length=256)
+        tempi = librosa.times_like(f0, sr=sr, hop_length=256)
+        midi = np.where(voiced, librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0)), np.nan)
+        cur = None
+        for t, m in zip(tempi, midi):
+            if np.isnan(m):
+                if cur and t - cur["ultimo"] > 0.06:
+                    out["note"].append(cur); cur = None
+                continue
+            r = int(round(m))
+            if cur and abs(r - cur["midi"]) <= 0 and t - cur["ultimo"] <= 0.06:
+                cur["ultimo"] = t; cur["a"] = t
+            else:
+                if cur:
+                    out["note"].append(cur)
+                cur = {"da": t, "a": t, "ultimo": t, "midi": r}
+        if cur:
+            out["note"].append(cur)
+        out["note"] = [{"da": round(da + x["da"], 3), "a": round(da + x["a"] + 0.03, 3), "midi": x["midi"]}
+                       for x in out["note"] if x["a"] - x["da"] >= 0.09]
+    else:
+        on = librosa.onset.onset_detect(y=y, sr=sr, hop_length=256, units="time", backtrack=True)
+        rms = librosa.feature.rms(y=y, hop_length=256)[0]
+        tt = list(on) + [len(y) / sr]
+        mx = float(rms.max() or 1)
+        for i in range(len(on)):
+            fr = int(tt[i] * sr / 256)
+            out["colpi"].append({"da": round(da + tt[i], 3), "a": round(da + tt[i + 1], 3),
+                                 "forza": round(float(rms[fr:fr + 8].max(initial=0)) / mx, 3)})
+    f.write_text(json.dumps(out), encoding="utf-8")
     return out
 
 
@@ -431,6 +490,11 @@ class Gestore(BaseHTTPRequestHandler):
                 return self._json(progetti.carica(m.group(1)))
             except FileNotFoundError:
                 return self._json({"errore": "progetto non trovato"}, 404)
+        m = re.match(r"^/api/brano/([\w\-]+)/pezzo$", p)
+        if m:
+            from urllib.parse import parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            return self._json(analisi_pezzo(m.group(1), q.get("parte", ["vocals"])[0], float(q["da"][0]), float(q["a"][0])))
         m = re.match(r"^/api/brano/([\w\-]+)/dettagli$", p)
         if m:
             return self._json(dettagli(m.group(1)))

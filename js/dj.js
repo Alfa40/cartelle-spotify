@@ -162,3 +162,4 @@ export async function togliPreset(id) {
   await pc(`/api/preset/${encodeURIComponent(id)}/togli`, { method: 'POST', body: {} });
   await refresh().catch(() => {});
 }
+export const analisiPezzo = (brano, parte, da, a) => pc(`/api/brano/${encodeURIComponent(brano)}/pezzo?parte=${parte}&da=${da.toFixed(2)}&a=${a.toFixed(2)}`, { timeout: 60000 });

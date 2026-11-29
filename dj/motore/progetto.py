@@ -273,11 +273,64 @@ class Studio:
             seg = y[:, _s(max(da, 0) / r):_s(z / r)]
             if not seg.shape[1]:
                 break
+            seg = self._modifiche(seg, pt, max(da, 0), r)
             seg = fx.dissolvi(seg, 0.01, 0.05 if not fini else 0.15)
             fx.metti(blocco, seg, _s(inizio_s + base_s + (da - t_batt) / r), vol)
             copia += 1
             if fini and len(ok) < len(fini):
                 break
+
+    def _modifiche(self, seg, pt, t_inizio, r):
+        """Modifiche fatte a mano su un pezzo: note della voce (intonazione), parole e colpi/note degli strumenti.
+        I tempi sono quelli del brano originale; il pezzo è già stirato (rapporto r) e parte da t_inizio."""
+        if not (pt.get("note") or pt.get("parole") or pt.get("colpi")):
+            return seg
+        seg = seg.copy()
+        n = seg.shape[1]
+        reg = lambda t0, t1: (max(0, _s((t0 - t_inizio) / r)), min(n, _s((t1 - t_inizio) / r)))
+        sfuma = lambda m: np.minimum(1, np.minimum(np.arange(m), np.arange(m)[::-1]) / max(1, _s(0.008)))
+        # 1) intonazione: ogni nota cantata alzata/abbassata di qualche semitono
+        for no in pt.get("note") or []:
+            sem = float(no.get("semitoni", 0))
+            a0, a1 = reg(no["da"], no["a"])
+            if sem and a1 - a0 > 256:
+                y = fx.adatta(fx.stira(seg[:, a0:a1], 1.0, sem, voce=True), a1 - a0)
+                f = sfuma(a1 - a0)[None, :]
+                seg[:, a0:a1] = y * f + seg[:, a0:a1] * (1 - f)
+        # 2) parole e 3) colpi: spegnere, volume, ripetere, spostare, effetti solo su quel pezzetto
+        for m in list(pt.get("parole") or []) + list(pt.get("colpi") or []):
+            a0, a1 = reg(m["da"], m["a"])
+            if a1 - a0 < 64:
+                continue
+            pezzo = seg[:, a0:a1].copy()
+            if m.get("muto"):
+                seg[:, a0:a1] *= (1 - sfuma(a1 - a0))[None, :]
+                continue
+            if m.get("volume") not in (None, 1, 1.0):
+                pezzo = pezzo * float(m["volume"])
+                seg[:, a0:a1] = pezzo
+            if m.get("tono"):
+                pezzo = fx.adatta(fx.stira(pezzo, 1.0, float(m["tono"]), voce=pt.get("parte") == "vocals"), a1 - a0)
+                seg[:, a0:a1] = pezzo
+            if m.get("effetti"):
+                coda = _s(2 * self.bat / 4)
+                wet = self._effetti(np.concatenate([pezzo, np.zeros((2, coda), dtype=np.float32)], axis=1), m["effetti"])
+                seg[:, a0:a1] = wet[:, :a1 - a0]
+                fx.metti(seg, wet[:, a1 - a0:], a1)
+            if int(m.get("ripeti", 0) or 0) > 1:
+                k = int(m["ripeti"])
+                passo = max(_s(self.bat / 8), int(round((a1 - a0) / _s(self.bat / 8))) * _s(self.bat / 8))
+                if pt.get("parte") != "vocals":                     # colpo: rullata dentro il suo spazio
+                    passo = max(256, (a1 - a0) // k)
+                fine = min(n, a0 + passo * k)
+                seg[:, a0:fine] = 0
+                for j in range(k):
+                    fx.metti(seg, fx.dissolvi(pezzo[:, :passo], 0.002, 0.008), a0 + j * passo)
+            if m.get("sposta"):
+                d = _s(float(m["sposta"]) * self.bat / 4)
+                seg[:, a0:a1] = 0
+                fx.metti(seg, fx.dissolvi(pezzo, 0.004, 0.008), a0 + d)
+        return seg
 
     def _effetti(self, x, effetti, zona=(0.0, None)):
         """Effetti su una parte o su un blocco. "quanto" va da 0 a 1 (intensità), di solito 0.5."""
