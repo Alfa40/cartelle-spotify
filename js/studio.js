@@ -2,7 +2,7 @@
 // fino alla singola parola, nota cantata o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=27';
+import * as EF from './effetti.js?v=28';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -225,18 +225,26 @@ export async function apriStudio(ctx, prog) {
       t += bl.battute * bat;
     }
     if (!lavori.length) { toast('Niente da ascoltare: aggiungi una parte'); return; }
+    // quando parte davvero il primo suono (le frasi cantate spesso iniziano dopo l'inizio della battuta):
+    // si salta il silenzio, così il suono parte subito al tocco e la barra rossa parte da lì
+    const attacco = (l) => {
+      const d = det[l.p.brano]; const pz = pezzoDi(l.p); if (!d || !pz) return l.t0;
+      const r = rapporto(d.bpm, bpm);
+      return l.t0 + Math.min(l.bl.battute, Number(l.p.entra || 0)) * bat + Number(l.p.sposta || 0) * bat / 4 + (pz.da - (d.primo_tempo + pz.inizio * d.battuta)) / r;
+    };
+    const salto = Math.max(0, Math.min(...lavori.map(attacco)));
     const pb = document.getElementById('st-play');
     if (pb) { pb.textContent = '⏳'; pb.classList.add('carica'); }
     if (soloParte) document.querySelector(`[data-clip="${soloParte.id}"]`)?.classList.add('carica');
     const promesse = lavori.map((l) => carica(l.p.brano, l.p.parte, l.f));
     // si parte quando è pronto il primo blocco (o al massimo dopo 6 secondi)
-    const primi = lavori.filter((l) => l.t0 === 0).map((l) => promesse[lavori.indexOf(l)].catch(() => null));
+    const primi = lavori.filter((l) => l.t0 === lavori[0].t0).map((l) => promesse[lavori.indexOf(l)].catch(() => null));
     await Promise.race([Promise.all(primi), new Promise((r) => setTimeout(r, 6000))]);
     if (mia !== sessione) return;
     if (c.state === 'suspended') await c.resume().catch(() => {});
     const errori = (await Promise.all(primi)).filter((x) => !x).length;
     if (errori === primi.length) { ferma(); toast(online ? 'Non riesco a scaricare le parti: riprova tra un attimo' : 'Il PC non risponde: è acceso? Tailscale è attivo sull\'iPhone?', 6000); return; }
-    const ora = c.currentTime + 0.12;
+    const ora = c.currentTime + 0.04 - salto;
     // un "bus" per blocco con i suoi effetti, e una catena per ogni parte (effetti, panning, volume)
     const bus = new Map(), catene = new Map();
     const inizioBlocco = new Map();
@@ -305,7 +313,8 @@ export async function apriStudio(ctx, prog) {
     const lunghezza = blocchi.reduce((sum, b) => sum + b.battute * bat, 0);
     const passo = () => {
       if (mia !== sessione) return;
-      const tt = c.currentTime - inizioAscolto;
+      const tt = c.currentTime - (c.outputLatency || c.baseLatency || 0) - inizioAscolto;
+      if (tt < salto) { raf = requestAnimationFrame(passo); return; }
       if (tt > lunghezza + 0.3) { ferma(); return; }
       let acc = 0, idx = bloccoInizio;
       for (const b of blocchi) { if (tt < acc + b.battute * bat) break; acc += b.battute * bat; idx++; }
@@ -413,7 +422,7 @@ export async function apriStudio(ctx, prog) {
         const d = await dettagli(pr.dataset.brano);
                 const blocco0 = { id: 'x', nome: 'ascolto', battute: 8, parti: [{ id: 'x', brano: pr.dataset.brano, parte: pr.dataset.prendi, pezzo: pr.dataset.prendi === 'vocals' && d.ritornello ? { voce: 'ritornello' } : d.ritornello ? { battute: [d.ritornello.inizio, d.ritornello.inizio + 8] } : null, volume: 1 }] };
         suona({ soloBlocco: blocco0, soloParte: blocco0.parti[0] });
-      }, 380);
+      }, 300);
     });
     const fine = () => { if (timer === 'suona') ferma(); clearTimeout(timer); timer = null; };
     lista.addEventListener('pointerup', fine);
@@ -887,13 +896,21 @@ export async function apriStudio(ctx, prog) {
     });
   }
   // Ascolta solo una parola / nota / colpo (con un filo di margine)
+  // Ascolta solo una parola / nota / colpo: si usa il pezzo già scaricato (parte subito), se no lo si chiede al PC
   async function suonaRegione(brano, parte, da, a) {
     ferma(); sblocca();
-    const f = { da: Math.max(0, da - 0.05), a: a + 0.12 };
+    const mia = sessione;
+    const c = audioCtx();
+    const [, p] = sel?.tipo === 'clip' ? clipDi(sel.id) : [];
+    const fp = p && p.brano === brano && p.parte === parte ? finestra(p) : null;
+    const f = fp && da >= fp.da && a <= fp.a ? fp : { da: Math.max(0, da - 0.05), a: a + 0.12 };
     try {
       const buf = await carica(brano, parte, f);
-      const c = audioCtx(); if (c.state === 'suspended') await c.resume();
-      const s0 = c.createBufferSource(); s0.buffer = buf; s0.connect(c.destination); s0.start(); suonano.push(s0);
+      if (mia !== sessione) return;
+      if (c.state === 'suspended') await c.resume();
+      const s0 = c.createBufferSource(); s0.buffer = buf; s0.connect(c.destination);
+      const off = Math.max(0, da - 0.03 - f.da);
+      s0.start(0, off, Math.min(buf.duration - off, a - da + 0.12)); suonano.push(s0);
     } catch { toast('Per ascoltare serve il PC acceso'); }
   }
 
@@ -1000,7 +1017,7 @@ export async function apriStudio(ctx, prog) {
         const [, p] = clipDi(sel.id);
         if (w.dataset.parola) { const x = paroleDel(p).find((y) => y.i === +w.dataset.parola); if (x) suonaRegione(p.brano, 'vocals', x.da, x.a); }
         else { const c = (document.getElementById('s2-colpi')?._colpi || []).find((y) => y.da.toFixed(3) === w.dataset.colpo); if (c) suonaRegione(p.brano, p.parte, c.da, c.a); }
-      }, 380);
+      }, 300);
     });
     const fine = (ev) => { if (timer === 'ok') { ev.preventDefault(); ev.stopPropagation(); } clearTimeout(timer); setTimeout(() => { timer = null; }, 50); };
     isp.addEventListener('pointerup', fine, true);
@@ -1025,7 +1042,7 @@ export async function apriStudio(ctx, prog) {
     if (az === 'tempo') apriTempo();
     if (az === 'menu') apriMenu();
     if (az === 'crea') crea();
-    if (az === 'play') { if (suonano.length) ferma(); else suona({ daBlocco: sel?.tipo === 'blocco' ? Math.max(0, prog.blocchi.findIndex((b) => b.id === sel.id)) : 0 }); }
+    if (az === 'play') { if (suonano.length) ferma(); else { const bid = sel?.tipo === 'blocco' || sel?.tipo === 'cella' ? sel.id : sel?.tipo === 'clip' ? clipDi(sel.id)[0]?.id : null; suona({ daBlocco: Math.max(0, prog.blocchi.findIndex((b) => b.id === bid)) }); } }
     if (az === 'cassetto') apriCassetto();
     if (az === 'annulla') annulla();
     if (az === 'rifai') rifai();
@@ -1063,7 +1080,7 @@ export async function apriStudio(ctx, prog) {
         if (!p || p.stato !== 'attesa') return;
         p.stato = 'ascolto'; el.classList.add('premuto'); navigator.vibrate?.(10);
         if (p.tipo === 'clip') { const [b, x] = clipDi(p.id); suona({ soloBlocco: b, soloParte: x }); } else suona({ soloBlocco: blocco(p.id) });
-      }, 380);
+      }, 300);
     });
     sc.addEventListener('pointermove', (ev) => {
       const d = dita.get(ev.pointerId); if (!d) return;
