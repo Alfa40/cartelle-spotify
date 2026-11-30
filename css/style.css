@@ -757,3 +757,11 @@ body.s3-attivo #toast { top: auto; bottom: calc(env(safe-area-inset-bottom) + 92
 .s3-play { width: 58px; height: 58px; flex: none; margin: -14px 2px 0; font-size: 1.4rem; }
 .s3-tempo { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 1px); transform: translateX(-50%); font-size: .62rem; color: var(--muted); font-weight: 700; pointer-events: none; }
 @media (orientation: landscape) and (max-height: 600px) { .s3-strumento { max-height: 52vh; } .s3-tasto { min-height: 44px; } .s3-tasto span { font-size: 1.15rem; } }
+
+/* ---------- pannelli a comparsa (DJ AI) ---------- */
+.pann-testa { cursor: pointer; margin: -4px 0; min-height: 44px; -webkit-tap-highlight-color: transparent; user-select: none; }
+.pann-dx { display: flex; align-items: center; gap: 10px; }
+.pann-frec { font-size: 18px; opacity: .6; transition: transform .2s; }
+.pann-testa.aperto .pann-frec { transform: rotate(180deg); }
+.pann-corpo { margin-top: 10px; }
+.st-cassetto .st-canzone .row-link .txt { min-width: 0; }

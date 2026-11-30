@@ -2,8 +2,9 @@
 // gesti per accendere/spegnere, scegliere tratti, volume, velocità, ripetere e lavorare su ogni parola o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=31';
-import * as ST from './stira.js?v=31';
+import * as EF from './effetti.js?v=32';
+import * as ST from './stira.js?v=32';
+import { elencoBrani } from './brani.js?v=32';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -204,7 +205,7 @@ export async function apriStudio(ctx, prog) {
     const qui = () => Promise.resolve(op === 'trasponi' ? ST.trasponi(canali, sr, x, ms) : ST.stira(canali, sr, x, ms));
     if (lavoratore === null) {
       try {
-        lavoratore = new Worker(new URL('./stira.js?v=31', import.meta.url), { type: 'module' });
+        lavoratore = new Worker(new URL('./stira.js?v=32', import.meta.url), { type: 'module' });
         lavoratore.onmessage = (ev) => { const a = attesi.get(ev.data.id); attesi.delete(ev.data.id); if (a) { if (ev.data.errore) a[1](new Error(ev.data.errore)); else a[0](ev.data.canali); } };
         lavoratore.onerror = () => { lavoratore = false; attesi.forEach(([, no]) => no(new Error('worker'))); attesi.clear(); };
       } catch { lavoratore = false; }
@@ -501,21 +502,18 @@ export async function apriStudio(ctx, prog) {
   // ---------------- cassetto: canzoni e loro parti
   function apriCassetto() {
     const s = sheet(`<div class="st-cassetto"><h3>Canzoni e parti</h3>
-      <input id="st-q" placeholder="Cerca titolo, artista o genere…" autocomplete="off"><div id="st-lista"></div></div>`);
+      <input id="st-q" placeholder="Cerca titolo o artista…" autocomplete="off"><div id="st-lista"></div></div>`);
     const lista = s.el.querySelector('#st-lista');
     const q = s.el.querySelector('#st-q');
     let espanso = null;
-    const dis = async () => {
-      const t = q.value.trim().toLowerCase();
-      const brani = dj.cached.brani().filter((b) => !t || `${b.titolo} ${b.artista} ${b.genere || ''}`.toLowerCase().includes(t));
-      lista.innerHTML = `<ul class="list">${brani.map((b) => `
+    // stesso elenco di "Scegli il brano": generi, filtri, brani divisi per genere; tocchi un brano e compaiono le sue parti
+    const { draw: dis } = elencoBrani({ el: lista, esc, hue: ctx.hue, brani: () => dj.cached.brani(), cerca: () => q.value, genereModificabile: false,
+      riga: (b, testa) => `
         <li class="st-canzone ${espanso === b.id ? 'aperta' : ''}">
-          <div class="row-link tap" data-espandi="${esc(b.id)}"><div class="cover folder-ico" style="--h:${ctx.hue(b.genere || b.id)}">💿</div>
-            <span class="txt"><span class="name">${esc(b.titolo)}</span><span class="muted small-text">${esc(b.artista)} · ${esc(b.genere || '')}${b.bpm ? ' · ' + Math.round(b.bpm) + ' BPM' : ''}</span></span></div>
+          <div class="row-link tap" data-espandi="${esc(b.id)}">${testa}</div>
           ${espanso === b.id ? `<div class="chips st-parti-cassetto">${Object.entries(PARTI).map(([k, [ico, n]]) => `<button class="st-parte" style="--c:${COLORI[k]}" data-prendi="${k}" data-brano="${esc(b.id)}"><span class="ico">${ico}</span><span class="nome">${n}</span></button>`).join('')}</div>
             <p class="muted small-text">Tocca una parte per metterla nel tratto scelto (o in tutta la canzone). Tieni premuto per ascoltarla.</p>` : ''}
-        </li>`).join('') || '<li class="muted small-text">Nessun brano</li>'}</ul>`;
-    };
+        </li>` });
     q.addEventListener('input', dis);
     lista.addEventListener('click', async (ev) => {
       const e = ev.target.closest('[data-espandi]');

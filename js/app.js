@@ -1,14 +1,15 @@
-import * as auth from './auth.js?v=31';
-import * as api from './api.js?v=31';
-import * as folders from './folders.js?v=31';
-import * as lib from './library.js?v=31';
-import * as crit from './criteria.js?v=31';
-import * as catalog from './catalog.js?v=31';
-import * as tags from './tags.js?v=31';
-import { ICONS } from './icons.js?v=31';
-import * as dj from './dj.js?v=31';
-import * as spesa from './spesa.js?v=31';
-import * as studio from './studio.js?v=31';
+import * as auth from './auth.js?v=32';
+import * as api from './api.js?v=32';
+import * as folders from './folders.js?v=32';
+import * as lib from './library.js?v=32';
+import * as crit from './criteria.js?v=32';
+import * as catalog from './catalog.js?v=32';
+import * as tags from './tags.js?v=32';
+import { ICONS } from './icons.js?v=32';
+import * as dj from './dj.js?v=32';
+import * as spesa from './spesa.js?v=32';
+import * as studio from './studio.js?v=32';
+import { elencoBrani } from './brani.js?v=32';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1116,13 +1117,19 @@ async function showRemix() {
   const root = document.getElementById('dj-root');
   const stillHere = () => location.hash === here;
 
+  // Pannelli a comparsa: si apre/chiude toccando il titolo; il telefono si ricorda quali sono aperti.
+  const PK = 'sp_dj_pannelli';
+  const aperti = (() => { try { return JSON.parse(localStorage.getItem(PK)) || {}; } catch { return {}; } })();
+  const pannello = (k, titolo, corpo, azione = '') => `
+      <div class="card-head pann-testa ${aperti[k] ? 'aperto' : ''}" data-pann="${k}" role="button" aria-expanded="${!!aperti[k]}">
+        <h3>${titolo}</h3><span class="pann-dx">${azione}<span class="pann-frec" aria-hidden="true">▾</span></span></div>
+      <div class="pann-corpo" ${aperti[k] ? '' : 'hidden'}>${corpo}</div>`;
   const presetOf = (id) => dj.cached.preset().find((p) => p.id === id) || { id, nome: id, tipo: '' };
 
   const drawNew = () => {
     const p = presetOf(req.preset);
     const isMash = p.tipo === 'mashup' || (p.tipo === 'modello' && (p.canzoni || 1) > 1);
-    document.getElementById('dj-new').innerHTML = `
-      <h3>Nuovo remix</h3>
+    document.getElementById('dj-new').innerHTML = pannello('nuovo', '✨ Nuovo remix', `
       <h4>Cosa faccio</h4>
       <div class="chips" id="dj-presets">${dj.cached.preset().map((x) =>
         `<button class="chip ${x.id === req.preset ? 'on' : ''}" data-p="${esc(x.id)}">${x.tuo ? '⭐ ' : ''}${esc(x.nome)}</button>`).join('')}</div>
@@ -1133,7 +1140,7 @@ async function showRemix() {
       <button class="pick-song ${req.con ? 'set' : ''}" data-pick="con">${req.con ? '🎵 ' + esc(nomeBrano(req.con)) : '+ Scegli il brano per la base'}</button>` : ''}
       <h4>Indicazioni (facoltativo)</h4>
       <textarea id="dj-nota" rows="2" placeholder="es. più cattivo, bassi pesanti, voce più alta">${esc(req.nota)}</textarea>
-      <button id="dj-send" class="primary" ${req.brano && (!isMash || req.con) ? '' : 'disabled'}>✨ Chiedi il remix</button>`;
+      <button id="dj-send" class="primary" ${req.brano && (!isMash || req.con) ? '' : 'disabled'}>✨ Chiedi il remix</button>`);
     document.getElementById('dj-nota').oninput = (e) => { req.nota = e.target.value; };
   };
 
@@ -1152,8 +1159,7 @@ async function showRemix() {
 
   const drawList = () => {
     const rem = dj.cached.remix();
-    document.getElementById('dj-list').innerHTML = `
-      <div class="card-head"><h3>I miei remix <span class="count">${rem.length || ''}</span></h3></div>
+    document.getElementById('dj-list').innerHTML = pannello('remix', `🎧 I miei remix <span class="count">${rem.length || ''}</span>`, `
       ${rem.length ? '' : '<p class="muted small-text">Ancora niente: chiedi il primo remix qui sopra.</p>'}
       <ul class="list">${rem.map((v) => `
         <li class="tap" data-file="${esc(v.file)}">
@@ -1163,7 +1169,7 @@ async function showRemix() {
             ${v.spiegazione ? `<span class="muted small-text dj-note">💬 ${esc(v.spiegazione)}</span>` : ''}</div>
           ${v.progetto ? `<button class="round st-apri" data-apri-prog="${esc(v.progetto)}" aria-label="Apri nello Studio">🎚️</button>` : ''}
           <button class="play" data-play-file="${esc(v.file)}" aria-label="Ascolta">▶</button>
-        </li>`).join('')}</ul>`;
+        </li>`).join('')}</ul>`);
   };
 
   const drawPc = () => {
@@ -1174,11 +1180,10 @@ async function showRemix() {
 
   const drawStudio = () => {
     const pr = studio.progettiSalvati();
-    document.getElementById('dj-studio').innerHTML = `
-      <div class="card-head"><h3>🎚️ Studio</h3><button class="small" data-nuovo-mix>+ Nuovo mix</button></div>
+    document.getElementById('dj-studio').innerHTML = pannello('studio', `🎚️ Studio <span class="count">${pr.length || ''}</span>`, `
       <p class="muted small-text">Mixa a mano più canzoni a blocchi: scegli le parti (voce, batteria, basso…), ascoltale, spostale e aggiungi effetti.</p>
       ${pr.length ? `<ul class="list">${pr.slice(0, 8).map((x) => `<li class="tap" data-apri-prog="${esc(x.id)}"><div class="cover folder-ico" style="--h:${hue(x.nome)}">🎚️</div>
-        <div class="txt"><span class="name">${esc(x.nome)}</span><span class="muted small-text">${x.prog.blocchi.length} blocchi${x.versioni?.length ? ` · ${x.versioni.length} ${x.versioni.length === 1 ? 'versione creata' : 'versioni create'}` : ''}</span></div></li>`).join('')}</ul>` : ''}`;
+        <div class="txt"><span class="name">${esc(x.nome)}</span><span class="muted small-text">${x.prog.blocchi.length} blocchi${x.versioni?.length ? ` · ${x.versioni.length} ${x.versioni.length === 1 ? 'versione creata' : 'versioni create'}` : ''}</span></div></li>`).join('')}</ul>` : ''}`, '<button class="small" data-nuovo-mix>+ Nuovo mix</button>');
   };
   const drawAll = () => { drawPc(); drawNew(); drawStudio(); drawWait(); drawList(); };
 
@@ -1228,77 +1233,15 @@ async function showRemix() {
       segna();
     };
     let spot = [], timer = null, seq = 0;
-    // Filtri della libreria (ricordati sul telefono).
-    const FK = 'sp_dj_filtri';
-    const f = (() => { try { return { gen: [], vel: [], lingua: [], artisti: [], rit: false, ...JSON.parse(localStorage.getItem(FK)) }; } catch { return { gen: [], vel: [], lingua: [], artisti: [], rit: false }; } })();
-    let apertiFiltri = false;
-    const salvaF = () => localStorage.setItem(FK, JSON.stringify(f));
-    const LINGUE = { it: '🇮🇹 Italiano', en: '🇬🇧 Inglese', pt: '🇧🇷 Portoghese', es: '🇪🇸 Spagnolo', fr: '🇫🇷 Francese', de: '🇩🇪 Tedesco' };
-    const VEL = [['lento', 'Lenti (sotto 90)'], ['medio', 'Medi (90–110)'], ['veloce', 'Veloci (110–128)'], ['molto', 'Molto veloci (128+)']];
-    const famiglie = (b) => {
-      const g = String(b.genere || '').toLowerCase().replace(/[-_/]+/g, ' ');
-      const out = g ? tags.FAMILIES.filter((x) => x.re.test(g)).map((x) => x.id) : [];
-      return out.length ? out : ['_altro'];
-    };
-    const nomeFam = (id) => (id === '_altro' ? 'Altro / senza genere' : tags.familyName(id));
-    const velocita = (b) => {
-      let x = Number(b.bpm) || 0;
-      if (!x) return '';
-      while (x >= 140) x /= 2;               // es. 172 → 86: nel rap spesso il tempo si legge doppio
-      return x < 90 ? 'lento' : x < 110 ? 'medio' : x < 128 ? 'veloce' : 'molto';
-    };
-    const passa = (b, t) => (!t || `${b.titolo} ${b.artista} ${b.genere || ''}`.toLowerCase().includes(t))
-      && (!f.gen.length || famiglie(b).some((x) => f.gen.includes(x)))
-      && (!f.vel.length || f.vel.includes(velocita(b)))
-      && (!f.lingua.length || f.lingua.includes(b.lingua || ''))
-      && (!f.artisti.length || f.artisti.includes(b.artista))
-      && (!f.rit || b.ha_ritornello);
-    const riga = (b) => `<li class="tap" data-lib="${esc(b.id)}"><div class="cover folder-ico" style="--h:${hue(famiglie(b)[0])}">💿</div>
-      <div class="txt"><span class="name">${esc(b.titolo)}</span>
-        <span class="muted small-text">${esc(b.artista)}${b.bpm ? ` · ${Math.round(b.bpm)} BPM` : ''}${b.lingua && LINGUE[b.lingua] ? ' · ' + LINGUE[b.lingua].split(' ')[0] : ''}</span>
-        <span class="gen-tag" data-gen="${esc(b.id)}">🏷 ${esc(b.genere || 'genere?')}</span></div>
+    const riga = (b, testa) => `<li class="tap" data-lib="${esc(b.id)}">${testa}
       <button class="play small-play" data-ascolta="${esc(b.id)}" aria-label="Ascolta ${esc(b.titolo)}">${ascolto === b.id ? '⏸' : '▶'}</button></li>`;
-    const draw = () => {
-      const t = q.value.trim().toLowerCase();
-      const tutti = dj.cached.brani();
-      const conta = (fn) => { const m = new Map(); tutti.forEach((b) => [].concat(fn(b)).forEach((k) => k && m.set(k, (m.get(k) || 0) + 1))); return m; };
-      const gen = [...conta(famiglie)].sort((x, y) => y[1] - x[1]);
-      const lingue = [...conta((b) => b.lingua)].filter(([k]) => LINGUE[k]);
-      const artisti = [...conta((b) => b.artista)].sort((x, y) => y[1] - x[1]);
-      const velC = conta(velocita);
-      const lib = tutti.filter((b) => passa(b, t));
-      const attivi = f.vel.length + f.lingua.length + f.artisti.length + (f.rit ? 1 : 0);
-      const chip = (gruppo, v, label, n, on) => `<button class="chip ${on ? 'on' : ''}" data-f="${gruppo}" data-v="${esc(v)}">${esc(label)}${n != null ? ` <span class="muted">${n}</span>` : ''}</button>`;
-      // Divisi per genere quando non si cerca e non si filtra il genere.
-      let elenco;
-      if (!t && !f.gen.length) {
-        const gruppi = gen.map(([g]) => [g, lib.filter((b) => famiglie(b)[0] === g)]).filter(([, l]) => l.length);
-        elenco = gruppi.map(([g, l]) => `<h4>${esc(nomeFam(g))} (${l.length})</h4><ul class="list">${l.map(riga).join('')}</ul>`).join('');
-      } else {
-        elenco = `<ul class="list">${lib.slice(0, 60).map(riga).join('')}</ul>`;
-      }
-      res.innerHTML = `
-        <div class="chips gen-chips">
-          ${chip('tutti', '', `Tutti`, tutti.length, !f.gen.length)}
-          ${gen.map(([g, n]) => chip('gen', g, nomeFam(g), n, f.gen.includes(g))).join('')}
-        </div>
-        <button class="link filtri-btn" data-apri-filtri>${apertiFiltri ? '▴' : '▾'} Filtri${attivi ? ` (${attivi})` : ''}</button>
-        <div class="filtri-box" ${apertiFiltri ? '' : 'hidden'}>
-          <h4>Velocità</h4><div class="chips">${VEL.map(([v, l]) => chip('vel', v, l, velC.get(v) || 0, f.vel.includes(v))).join('')}</div>
-          ${lingue.length ? `<h4>Lingua</h4><div class="chips">${lingue.map(([v, n]) => chip('lingua', v, LINGUE[v], n, f.lingua.includes(v))).join('')}</div>` : ''}
-          <h4>Testo</h4><div class="chips">${chip('rit', '1', '🔁 Solo con ritornello', null, f.rit)}</div>
-          <h4>Artisti</h4><div class="chips">${artisti.map(([v, n]) => chip('artisti', v, v, n, f.artisti.includes(v))).join('')}</div>
-          ${attivi || f.gen.length ? '<button class="link" data-azzera>Azzera i filtri</button>' : ''}
-        </div>
-        <h4>Nella libreria del PC (${lib.length}${lib.length !== tutti.length ? ` di ${tutti.length}` : ''})</h4>
-        ${lib.length ? elenco : '<p class="muted small-text">Nessun brano con questi filtri.</p>'}
-        ${t ? `<h4>Su Spotify</h4>
+    const spotify = (t) => (t ? `<h4>Su Spotify</h4>
         <p class="muted small-text">Se il brano non è ancora nella libreria, il PC lo segna nella lista della spesa.</p>
         <ul class="list">${spot.map((x, i) => `<li class="tap" data-sp="${i}">${cover(x.album?.images)}
           <div class="txt"><span class="name">${esc(x.name)}</span><span class="muted small-text">${esc(x.artists.map((a) => a.name).join(', '))}</span></div>
           <button class="play small-play spotify" data-sp-play="${i}" aria-label="Ascolta su Spotify">▶</button></li>`).join('')
-          || '<li class="muted small-text">…</li>'}</ul>` : ''}`;
-    };
+          || '<li class="muted small-text">…</li>'}</ul>` : '');
+    const { draw } = elencoBrani({ el: res, esc, hue, brani: () => dj.cached.brani(), cerca: () => q.value, riga, dopo: spotify });
     q.addEventListener('input', () => {
       draw();
       clearTimeout(timer);
@@ -1313,16 +1256,6 @@ async function showRemix() {
       }, 350);
     });
     res.addEventListener('click', async (ev) => {
-      const fb = ev.target.closest('[data-f]');
-      if (fb) {
-        const { f: gruppo, v } = fb.dataset;
-        if (gruppo === 'tutti') f.gen = [];
-        else if (gruppo === 'rit') f.rit = !f.rit;
-        else f[gruppo] = f[gruppo].includes(v) ? f[gruppo].filter((x) => x !== v) : [...f[gruppo], v];
-        salvaF(); draw(); return;
-      }
-      if (ev.target.closest('[data-apri-filtri]')) { apertiFiltri = !apertiFiltri; draw(); return; }
-      if (ev.target.closest('[data-azzera]')) { Object.assign(f, { gen: [], vel: [], lingua: [], artisti: [], rit: false }); salvaF(); draw(); return; }
       const gt = ev.target.closest('[data-gen]');
       if (gt) {
         const b = dj.cached.brani().find((x) => x.id === gt.dataset.gen);
@@ -1362,6 +1295,12 @@ async function showRemix() {
   root.addEventListener('click', async (ev) => {
     if (!stillHere()) return;
     const t = ev.target;
+    const pn = t.closest('[data-pann]');
+    if (pn && !t.closest('[data-pann] button')) {
+      const k = pn.dataset.pann; aperti[k] = !aperti[k]; localStorage.setItem(PK, JSON.stringify(aperti));
+      pn.classList.toggle('aperto', aperti[k]); pn.setAttribute('aria-expanded', aperti[k]); pn.nextElementSibling.hidden = !aperti[k];
+      return;
+    }
     const pb = t.closest('[data-p]');
     if (pb) { req.preset = pb.dataset.p; const pp = presetOf(req.preset); if (!(pp.tipo === 'mashup' || (pp.tipo === 'modello' && (pp.canzoni || 1) > 1))) req.con = null; drawNew(); return; }
     if (t.closest('[data-togli-preset]')) {
