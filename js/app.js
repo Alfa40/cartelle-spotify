@@ -1,15 +1,15 @@
-import * as auth from './auth.js?v=36';
-import * as api from './api.js?v=36';
-import * as folders from './folders.js?v=36';
-import * as lib from './library.js?v=36';
-import * as crit from './criteria.js?v=36';
-import * as catalog from './catalog.js?v=36';
-import * as tags from './tags.js?v=36';
-import { ICONS } from './icons.js?v=36';
-import * as dj from './dj.js?v=36';
-import * as spesa from './spesa.js?v=36';
-import * as studio from './studio.js?v=36';
-import { elencoBrani } from './brani.js?v=36';
+import * as auth from './auth.js?v=37';
+import * as api from './api.js?v=37';
+import * as folders from './folders.js?v=37';
+import * as lib from './library.js?v=37';
+import * as crit from './criteria.js?v=37';
+import * as catalog from './catalog.js?v=37';
+import * as tags from './tags.js?v=37';
+import { ICONS } from './icons.js?v=37';
+import * as dj from './dj.js?v=37';
+import * as spesa from './spesa.js?v=37';
+import * as studio from './studio.js?v=37';
+import { elencoBrani } from './brani.js?v=37';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -25,6 +25,19 @@ function toast(msg, ms = 3500) {
   el.classList.add('show');
   clearTimeout(toast.t);
   toast.t = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+// avviso in basso con il tasto "Annulla" (per qualche secondo)
+function annullabile(msg, annulla, ms = 5000) {
+  document.getElementById('annulla-barra')?.remove();
+  const el = document.createElement('div');
+  el.id = 'annulla-barra'; el.className = 'annulla-barra';
+  el.innerHTML = `<span></span><button class="small">Annulla</button>`;
+  el.querySelector('span').textContent = msg;
+  document.body.appendChild(el);
+  const via = () => { el.classList.add('via'); setTimeout(() => el.remove(), 250); };
+  const t = setTimeout(via, ms);
+  el.querySelector('button').addEventListener('click', () => { clearTimeout(t); via(); annulla(); });
 }
 
 btnLogout.addEventListener('click', () => {
@@ -1124,6 +1137,62 @@ async function showRemix() {
       <div class="card-head pann-testa ${aperti[k] ? 'aperto' : ''}" data-pann="${k}" role="button" aria-expanded="${!!aperti[k]}">
         <h3>${titolo}</h3><span class="pann-dx">${azione}<span class="pann-frec" aria-hidden="true">▾</span></span></div>
       <div class="pann-corpo" ${aperti[k] ? '' : 'hidden'}>${corpo}</div>`;
+  // Scorri una riga verso sinistra per eliminarla (remix e progetti dello Studio). Per qualche secondo si può annullare.
+  const inUscita = new Map();                    // 'remix:id' / 'prog:id' -> timer
+  const elimina = (chiave) => {
+    const [tipo, id] = [chiave.slice(0, chiave.indexOf(':')), chiave.slice(chiave.indexOf(':') + 1)];
+    const v = tipo === 'remix' ? dj.cached.remix().find((x) => x.id === id) : studio.progettiSalvati().find((x) => x.id === id);
+    if (!v) return;
+    const nome = tipo === 'remix' ? v.titolo : v.nome;
+    const vero = async () => {
+      inUscita.delete(chiave);
+      if (tipo === 'prog') studio.eliminaProgetto(id);
+      else { saved.delete(v.file); const ok = await dj.togliRemix(v); if (!ok) toast('Tolto dal telefono: dal PC lo tolgo appena è acceso'); }
+      if (stillHere()) { drawStudio(); drawList(); }
+    };
+    inUscita.set(chiave, setTimeout(vero, 5000));
+    if (tipo === 'prog') drawStudio(); else drawList();
+    annullabile(`🗑 ${tipo === 'remix' ? 'Remix' : 'Mix'} “${nome}” eliminato`, () => {
+      clearTimeout(inUscita.get(chiave)); inUscita.delete(chiave);
+      if (stillHere()) { drawStudio(); drawList(); }
+    });
+  };
+  {
+    let s = null;
+    root.addEventListener('pointerdown', (ev) => {
+      const li = ev.target.closest('li[data-scorri]');
+      if (!li || ev.button > 0) return;                // si può partire anche dai tasti della riga: se scorre, il tasto non scatta
+      s = { li, x0: ev.clientX, y0: ev.clientY, dx: 0, via: false, id: ev.pointerId };
+    });
+    root.addEventListener('pointermove', (ev) => {
+      if (!s || ev.pointerId !== s.id) return;
+      const dx = ev.clientX - s.x0, dy = ev.clientY - s.y0;
+      if (!s.via) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { s = null; return; }   // scorre la pagina
+        if (dx > -12) return;
+        s.via = true; s.li.classList.add('scorre'); try { s.li.setPointerCapture(ev.pointerId); } catch { /* */ }
+      }
+      s.dx = Math.min(0, dx);
+      const w = s.li.offsetWidth;
+      s.li.style.setProperty('--dx', s.dx + 'px');
+      s.li.classList.toggle('pronto', -s.dx > w * 0.4);
+    });
+    const fine = (ev) => {
+      if (!s || ev.pointerId !== s.id) return;
+      const q = s; s = null;
+      if (!q.via) return;
+      // il tocco che chiude lo scorrimento non deve aprire la riga
+      const ferma = (e) => { e.stopPropagation(); e.preventDefault(); };
+      root.addEventListener('click', ferma, { capture: true, once: true }); setTimeout(() => root.removeEventListener('click', ferma, { capture: true }), 400);
+      if (ev.type === 'pointerup' && -q.dx > q.li.offsetWidth * 0.4) {
+        q.li.style.setProperty('--dx', -q.li.offsetWidth + 'px'); q.li.classList.add('esce');
+        navigator.vibrate?.(10);
+        setTimeout(() => elimina(q.li.dataset.scorri), 220);
+      } else { q.li.style.setProperty('--dx', '0px'); q.li.classList.add('torna'); setTimeout(() => q.li.classList.remove('scorre', 'pronto', 'torna'), 220); }
+    };
+    root.addEventListener('pointerup', fine);
+    root.addEventListener('pointercancel', fine);
+  }
   const presetOf = (id) => dj.cached.preset().find((p) => p.id === id) || { id, nome: id, tipo: '' };
 
   const drawNew = () => {
@@ -1158,11 +1227,11 @@ async function showRemix() {
   };
 
   const drawList = () => {
-    const rem = dj.cached.remix();
+    const rem = dj.cached.remix().filter((v) => !inUscita.has('remix:' + v.id));
     document.getElementById('dj-list').innerHTML = pannello('remix', `🎧 I miei remix <span class="count">${rem.length || ''}</span>`, `
       ${rem.length ? '' : '<p class="muted small-text">Ancora niente: chiedi il primo remix qui sopra.</p>'}
       <ul class="list">${rem.map((v) => `
-        <li class="tap" data-file="${esc(v.file)}">
+        <li class="tap" data-file="${esc(v.file)}" data-scorri="remix:${esc(v.id)}">
           <div class="cover folder-ico" style="--h:${hue(v.preset)}">${djPlayer?.file === v.file ? '🔊' : '🎧'}</div>
           <div class="txt"><span class="name">${esc(v.titolo)}</span>
             <span class="muted small-text">${durata(v.durata)} · ${saved.has(v.file) ? '📱 sul telefono' : online ? 'sul PC' : 'sul PC (spento)'}</span>
@@ -1182,7 +1251,7 @@ async function showRemix() {
     const pr = studio.progettiSalvati();
     document.getElementById('dj-studio').innerHTML = pannello('studio', `🎚️ Studio <span class="count">${pr.length || ''}</span>`, `
       <p class="muted small-text">Mixa a mano più canzoni a blocchi: scegli le parti (voce, batteria, basso…), ascoltale, spostale e aggiungi effetti.</p>
-      ${pr.length ? `<ul class="list">${pr.slice(0, 8).map((x) => `<li class="tap" data-apri-prog="${esc(x.id)}"><div class="cover folder-ico" style="--h:${hue(x.nome)}">🎚️</div>
+      ${pr.length ? `<ul class="list">${pr.filter((x) => !inUscita.has('prog:' + x.id)).slice(0, 8).map((x) => `<li class="tap" data-apri-prog="${esc(x.id)}" data-scorri="prog:${esc(x.id)}"><div class="cover folder-ico" style="--h:${hue(x.nome)}">🎚️</div>
         <div class="txt"><span class="name">${esc(x.nome)}</span><span class="muted small-text">${x.prog.blocchi.length} blocchi${x.versioni?.length ? ` · ${x.versioni.length} ${x.versioni.length === 1 ? 'versione creata' : 'versioni create'}` : ''}</span></div></li>`).join('')}</ul>` : ''}`, '<button class="small" data-nuovo-mix>+ Nuovo mix</button>');
   };
   const drawAll = () => { drawPc(); drawNew(); drawStudio(); drawWait(); drawList(); };

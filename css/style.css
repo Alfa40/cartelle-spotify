@@ -777,3 +777,16 @@ li.nm-scelto { outline: 2px solid var(--accent, #14a38b); outline-offset: -2px; 
 /* righello dello Studio in basso: più spazio, ma la barra di icone resta sempre dentro lo schermo */
 .s3-area { min-height: 180px; }
 .s3-barra, .s3-stato, .s3-top { flex-shrink: 0; }
+/* scorri una riga verso sinistra per eliminarla */
+li[data-scorri] { position: relative; touch-action: pan-y; }
+li.scorre { overflow: hidden; background: linear-gradient(to left, #e5484d calc(-1 * var(--dx, 0px)), transparent 0); }
+li.scorre > * { transform: translateX(var(--dx, 0px)); }
+li.scorre::after { content: '🗑 Elimina'; position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: #fff; font-weight: 700; opacity: .55; pointer-events: none; }
+li.scorre.pronto::after { opacity: 1; }
+li.scorre.torna > *, li.scorre.esce > * { transition: transform .2s ease; }
+li.scorre.esce { transition: opacity .2s; opacity: 0; }
+.annulla-barra { position: fixed; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 14px); z-index: 60; display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 16px; background: #2a2520; color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.25); animation: sale .2s ease; }
+.annulla-barra span { flex: 1; min-width: 0; font-size: .9rem; }
+.annulla-barra button { flex: none; background: #f0a24a; color: #2a2520; font-weight: 700; }
+.annulla-barra.via { opacity: 0; transition: opacity .2s; }
+@keyframes sale { from { transform: translateY(20px); opacity: 0; } }

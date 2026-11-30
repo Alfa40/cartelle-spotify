@@ -4,7 +4,7 @@
 // - I remix scaricati restano sul telefono (IndexedDB) e si ascoltano anche col PC spento.
 
 const REPO = 'Alfa40/dj-coda';
-const K = { token: 'sp_dj_token', cfg: 'sp_dj_cfg', brani: 'sp_dj_brani', preset: 'sp_dj_preset', remix: 'sp_dj_remix', attesa: 'sp_dj_attesa' };
+const K = { token: 'sp_dj_token', cfg: 'sp_dj_cfg', brani: 'sp_dj_brani', preset: 'sp_dj_preset', remix: 'sp_dj_remix', attesa: 'sp_dj_attesa', tolti: 'sp_dj_tolti' };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
@@ -20,7 +20,7 @@ export const configured = () => !!token() && !!read(K.cfg, null);
 export const cached = {
   brani: () => read(K.brani, []),
   preset: () => read(K.preset, null) || PRESET_BASE,
-  remix: () => read(K.remix, []),
+  remix: () => { const via = new Set(read(K.tolti, [])); return read(K.remix, []).filter((v) => !via.has(v.id)); },
   attesa: () => read(K.attesa, []),
 };
 
@@ -80,6 +80,13 @@ export async function refresh() {
   write(K.brani, brani);
   write(K.preset, preset);
   write(K.remix, remix);
+  // remix tolti dal telefono mentre il PC era spento: si tolgono adesso anche dal PC
+  const via = read(K.tolti, []);
+  if (via.length) {
+    const ci = new Set(remix.map((v) => v.id));
+    for (const id of via.filter((x) => ci.has(x))) await pc(`/api/remix/${encodeURIComponent(id)}/togli`, { method: 'POST', body: {} }).catch(() => {});
+    write(K.tolti, via.filter((x) => ci.has(x)));
+  }
   const stato = new Map(richieste.map((r) => [r.id, r]));
   write(K.attesa, cached.attesa().map((a) => (stato.has(a.id) ? { ...a, ...pick(stato.get(a.id)) } : a)));
   return true;
@@ -130,6 +137,12 @@ export async function audioUrl(file) {
   return URL.createObjectURL(blob);
 }
 export const removeAudio = (file) => tx('readwrite', (s) => s.delete(file));
+// toglie un remix: subito dal telefono (anche la copia salvata), dal PC appena risponde (lì va nel cestino)
+export async function togliRemix(v) {
+  write(K.tolti, [...new Set([...read(K.tolti, []), v.id])]);
+  removeAudio(v.file).catch(() => {});
+  try { await pc(`/api/remix/${encodeURIComponent(v.id)}/togli`, { method: 'POST', body: {} }); write(K.remix, read(K.remix, []).filter((x) => x.id !== v.id)); write(K.tolti, read(K.tolti, []).filter((x) => x !== v.id)); return true; } catch { return false; }
+}
 
 // Indirizzo per ascoltare un brano della libreria del PC (versione leggera). La chiave va nell'indirizzo
 // perché il lettore audio del telefono non può mandarla in altro modo; il PC si raggiunge solo da Tailscale.

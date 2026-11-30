@@ -18,6 +18,25 @@ def leggi_indice() -> list[dict]:
     return json.loads(INDICE.read_text(encoding="utf-8")) if INDICE.exists() else []
 
 
+def togli(rid: str) -> dict:
+    """Toglie un remix dall'elenco e sposta il suo file nel cestino (non si perde niente)."""
+    indice = leggi_indice()
+    voce = next((v for v in indice if v["id"] == rid), None)
+    if not voce:
+        return {"ok": True, "tolto": False}
+    cestino = REMIX / "cestino"
+    cestino.mkdir(exist_ok=True)
+    f = REMIX / voce["file"]
+    if f.exists():
+        f.replace(cestino / f.name)
+    tolti = cestino / "tolti.json"
+    vecchi = json.loads(tolti.read_text(encoding="utf-8")) if tolti.exists() else []
+    vecchi.insert(0, {**voce, "tolto": dt.datetime.now().isoformat(timespec="seconds")})
+    tolti.write_text(json.dumps(vecchi, ensure_ascii=False, indent=1), encoding="utf-8")
+    INDICE.write_text(json.dumps([v for v in indice if v["id"] != rid], ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"ok": True, "tolto": True}
+
+
 def salva(y: np.ndarray, titolo: str, preset: dict, brani: list[dict], nota: str = "", spiegazione: str = "", piano: list | None = None, progetto: str | None = None) -> dict:
     import soundfile as sf
     rid = dt.datetime.now().strftime("%Y%m%d-%H%M%S")

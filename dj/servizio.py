@@ -590,6 +590,10 @@ class Gestore(BaseHTTPRequestHandler):
                                        f"Fatto da te nello Studio ({len(pr['blocchi'])} blocchi)",
                                        "tipo": "modello", "canzoni": m["canzoni"], "progetto": m["modello"]})
             return self._json({"id": pid, "canzoni": m["canzoni"]})
+        m = re.match(r"^/api/remix/([\w\-]+)/togli$", p)
+        if m:
+            # tolto dall'app: il file non si cancella, va nel cestino (dati/remix/cestino) e si può recuperare
+            return self._json(rendi.togli(m.group(1)))
         m = re.match(r"^/api/preset/([\w\-]+)/togli$", p)
         if m:
             base = {f.stem for f in presets.PRESET_BASE.glob("*.json")}
