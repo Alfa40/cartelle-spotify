@@ -1,15 +1,15 @@
-import * as auth from './auth.js?v=39';
-import * as api from './api.js?v=39';
-import * as folders from './folders.js?v=39';
-import * as lib from './library.js?v=39';
-import * as crit from './criteria.js?v=39';
-import * as catalog from './catalog.js?v=39';
-import * as tags from './tags.js?v=39';
-import { ICONS } from './icons.js?v=39';
-import * as dj from './dj.js?v=39';
-import * as spesa from './spesa.js?v=39';
-import * as studio from './studio.js?v=39';
-import { elencoBrani } from './brani.js?v=39';
+import * as auth from './auth.js?v=40';
+import * as api from './api.js?v=40';
+import * as folders from './folders.js?v=40';
+import * as lib from './library.js?v=40';
+import * as crit from './criteria.js?v=40';
+import * as catalog from './catalog.js?v=40';
+import * as tags from './tags.js?v=40';
+import { ICONS } from './icons.js?v=40';
+import * as dj from './dj.js?v=40';
+import * as spesa from './spesa.js?v=40';
+import * as studio from './studio.js?v=40';
+import { elencoBrani } from './brani.js?v=40';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
