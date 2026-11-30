@@ -1,15 +1,15 @@
-import * as auth from './auth.js?v=37';
-import * as api from './api.js?v=37';
-import * as folders from './folders.js?v=37';
-import * as lib from './library.js?v=37';
-import * as crit from './criteria.js?v=37';
-import * as catalog from './catalog.js?v=37';
-import * as tags from './tags.js?v=37';
-import { ICONS } from './icons.js?v=37';
-import * as dj from './dj.js?v=37';
-import * as spesa from './spesa.js?v=37';
-import * as studio from './studio.js?v=37';
-import { elencoBrani } from './brani.js?v=37';
+import * as auth from './auth.js?v=38';
+import * as api from './api.js?v=38';
+import * as folders from './folders.js?v=38';
+import * as lib from './library.js?v=38';
+import * as crit from './criteria.js?v=38';
+import * as catalog from './catalog.js?v=38';
+import * as tags from './tags.js?v=38';
+import { ICONS } from './icons.js?v=38';
+import * as dj from './dj.js?v=38';
+import * as spesa from './spesa.js?v=38';
+import * as studio from './studio.js?v=38';
+import { elencoBrani } from './brani.js?v=38';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1407,11 +1407,17 @@ async function showRemix() {
   drawAll();
   saved = await dj.savedFiles().catch(() => new Set());
   drawList();
+  // controllo del PC: ogni 20 s (5 s se sta lavorando), mai con l'app chiusa o in sottofondo;
+  // le parti della pagina si ridisegnano solo se è cambiato qualcosa (niente scatti mentre scorri)
+  let firma = '';
   const poll = async () => {
     if (!stillHere()) return;
+    if (document.hidden) { document.addEventListener('visibilitychange', poll, { once: true }); return; }
     online = await dj.refresh().catch(() => false);
     if (!stillHere()) return;
-    drawPc(); drawWait(); drawList();
+    const nuova = JSON.stringify([online, dj.cached.remix().map((v) => v.id), dj.cached.attesa().map((a) => a.id + a.stato + (a.messaggio || ''))]);
+    drawPc();
+    if (nuova !== firma && !document.querySelector('li.scorre')) { firma = nuova; drawWait(); drawList(); }
     const pj = JSON.stringify(dj.cached.preset());
     if (pj !== lastPresets && !document.querySelector('.sheet')) { lastPresets = pj; drawNew(); }
     const busy = dj.cached.attesa().some((a) => ['in coda', 'in lavorazione'].includes(a.stato));

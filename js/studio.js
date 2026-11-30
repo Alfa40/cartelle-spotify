@@ -2,9 +2,9 @@
 // gesti per accendere/spegnere, scegliere tratti, volume, velocità, ripetere e lavorare su ogni parola o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=37';
-import * as ST from './stira.js?v=37';
-import { elencoBrani } from './brani.js?v=37';
+import * as EF from './effetti.js?v=38';
+import * as ST from './stira.js?v=38';
+import { elencoBrani } from './brani.js?v=38';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -84,8 +84,9 @@ export async function apriStudio(ctx, prog) {
   let online = await dj.refresh().catch(() => false);
   document.body.classList.add('s3-attivo');
 
+  let ver = 0;                                           // cambia a ogni modifica: le onde in memoria si rifanno
   const cambia = (fn, msg) => {
-    fn(prog);
+    fn(prog); ver++;
     storia = storia.slice(0, pos + 1);
     storia.push(JSON.stringify(prog));
     if (storia.length > 150) storia.shift();
@@ -95,8 +96,8 @@ export async function apriStudio(ctx, prog) {
     if (msg) toast(msg, 1600);
     if (online) setTimeout(() => prepara().then(() => disegna()), 300);
   };
-  const annulla = (zitto) => { if (pos > 0) { pos--; prog = JSON.parse(storia[pos]); salvaLocale(prog); ridisegna(); if (!zitto) toast('↶ Annullato', 1000); } };
-  const rifai = () => { if (pos < storia.length - 1) { pos++; prog = JSON.parse(storia[pos]); salvaLocale(prog); ridisegna(); toast('↷ Rifatto', 1000); } };
+  const annulla = (zitto) => { if (pos > 0) { pos--; prog = JSON.parse(storia[pos]); ver++; salvaLocale(prog); ridisegna(); if (!zitto) toast('↶ Annullato', 1000); } };
+  const rifai = () => { if (pos < storia.length - 1) { pos++; prog = JSON.parse(storia[pos]); ver++; salvaLocale(prog); ridisegna(); toast('↷ Rifatto', 1000); } };
 
   async function dettagli(id) {
     if (det[id]) return det[id];
@@ -209,7 +210,7 @@ export async function apriStudio(ctx, prog) {
     const qui = () => Promise.resolve(op === 'trasponi' ? ST.trasponi(canali, sr, x, ms) : ST.stira(canali, sr, x, ms));
     if (lavoratore === null) {
       try {
-        lavoratore = new Worker(new URL('./stira.js?v=37', import.meta.url), { type: 'module' });
+        lavoratore = new Worker(new URL('./stira.js?v=38', import.meta.url), { type: 'module' });
         lavoratore.onmessage = (ev) => { const a = attesi.get(ev.data.id); attesi.delete(ev.data.id); if (a) { if (ev.data.errore) a[1](new Error(ev.data.errore)); else a[0](ev.data.canali); } };
         lavoratore.onerror = () => { lavoratore = false; attesi.forEach(([, no]) => no(new Error('worker'))); attesi.clear(); };
       } catch { lavoratore = false; }
@@ -340,6 +341,7 @@ export async function apriStudio(ctx, prog) {
     suonano.forEach((s) => { try { s.stop(); } catch { /* già ferma */ } });
     suonano = [];
     cancelAnimationFrame(raf);
+    if (mare && !mare.fisso) disegnaPresto();
     const pb = document.getElementById('st-play');
     if (pb) { pb.textContent = '▶'; pb.classList.remove('carica'); }
   }
@@ -798,14 +800,14 @@ export async function apriStudio(ctx, prog) {
     // l'onda già vista resta sul telefono: così il mare si vede anche col PC spento
     try {
       const s = localStorage.getItem('sp_s3_onda_' + k);
-      if (s) { const b = atob(s), out = new Float32Array(b.length); for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i) / 255; const v = { f, out }; picchi.set(k, v); return v; }
+      if (s) { const b = atob(s), out = new Float32Array(b.length); for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i) / 255; const v = { f, out }; picchi.set(k, v); ver++; return v; }
     } catch { /* niente copia */ }
     if (online || buffer.has(k)) carica(p.brano, p.parte, f).then((buf) => {
       const d = buf.getChannelData(0), passo = Math.max(1, Math.round(buf.sampleRate / 50));
       const out = new Float32Array(Math.ceil(d.length / passo));
       for (let i = 0; i < out.length; i++) { let m = 0; const fine = Math.min(d.length, (i + 1) * passo); for (let j = i * passo; j < fine; j += 4) { const x = Math.abs(d[j]); if (x > m) m = x; } out[i] = m; }
       try { let b = ''; for (let i = 0; i < out.length; i++) b += String.fromCharCode(Math.min(255, Math.round(out[i] * 255))); localStorage.setItem('sp_s3_onda_' + k, btoa(b)); } catch { /* telefono pieno: pazienza */ }
-      picchi.set(k, { f, out });
+      picchi.set(k, { f, out }); ver++;
       disegnaPresto();
     }).catch(() => {});
     return null;
@@ -838,6 +840,18 @@ export async function apriStudio(ctx, prog) {
       if (t >= e * bat - 0.01 && t < fin * bat) out.push(S + t / v / bat);
     }
     return out;
+  }
+  // quanto è forte ogni parte, in memoria: 16 campioni per battuta, calcolati la prima volta che servono
+  // (così scorrere e scegliere non ricalcola tutto a ogni movimento del dito)
+  const RIS = 16; let ampVer = -1; const ampMem = new Map();
+  function ampiezzaC(k, x0, x1) {
+    if (ampVer !== ver) { ampMem.clear(); ampVer = ver; }
+    const n = Math.ceil(totale() * RIS) + 1;
+    let a = ampMem.get(k); if (!a || a.length !== n) { a = new Float32Array(n).fill(-1); ampMem.set(k, a); }
+    let m = 0;
+    const i0 = Math.max(0, Math.floor(x0 * RIS + 1e-6)), i1 = Math.min(n - 1, Math.max(i0, Math.ceil(x1 * RIS - 1e-6) - 1));
+    for (let i = i0; i <= i1; i++) { if (a[i] < 0) a[i] = ampiezza(k, i / RIS, (i + 1) / RIS); if (a[i] > m) m = a[i]; }
+    return m;
   }
   function ampiezza(k, x0, x1) {        // quanto è forte la parte k tra le battute x0 e x1 (0..1)
     let acc = 0, m = 0;
@@ -969,7 +983,7 @@ export async function apriStudio(ctx, prog) {
   const fermo = matchMedia('(prefers-reduced-motion: reduce)');
   function misure() {
     const area = document.getElementById('s3-area'); const cv = document.getElementById('s3-c');
-    const W = area.clientWidth, H = area.clientHeight, dpr = devicePixelRatio || 1;
+    const W = area.clientWidth, H = area.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);   // 2 pixel per punto bastano: un terzo del lavoro sull'iPhone
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
     const lanes = corsie().sort((a, b) => (ORDINE[a.parte] ?? 3) - (ORDINE[b.parte] ?? 3));
     const RH = 68, RY = H - RH;                                   // righello in basso
@@ -991,7 +1005,7 @@ export async function apriStudio(ctx, prog) {
     const { W, H, dpr, RY, MT, MB, lanes, righe, X0, PW, tot, xDi, cv, va, sp } = misure();
     const barPx = (px) => va + (px / PW) * sp;
     statico = statico || document.createElement('canvas');
-    statico.width = cv.width; statico.height = cv.height;
+    if (statico.width !== cv.width || statico.height !== cv.height) { statico.width = cv.width; statico.height = cv.height; }
     const g = statico.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
@@ -1029,7 +1043,7 @@ export async function apriStudio(ctx, prog) {
     { let acc = 0; for (const bl of prog.blocchi) { if (bl.velocita && Math.abs(bl.velocita - 1) > 0.01) { g.fillStyle = testo; g.font = '700 12px system-ui'; g.fillText(bl.velocita < 1 ? '🐢' : '🐇', xDi(acc) + 4, MT + 14); } acc += bl.battute; } }
     // il mare: quanto si sente ogni parte, colonna per colonna
     const COL = 3, nC = Math.ceil(PW / COL) + 1;
-    const amp = lanes.map((l) => { const a = new Float32Array(nC); for (let c = 0; c < nC; c++) a[c] = ampiezza(l.k, barPx(c * COL), barPx(c * COL + COL)); return liscia(a); });
+    const amp = lanes.map((l) => { const a = new Float32Array(nC); for (let c = 0; c < nC; c++) a[c] = ampiezzaC(l.k, barPx(c * COL), barPx(c * COL + COL)); return liscia(a); });
     const muto = lanes.map((l) => {
       const m = new Uint8Array(nC); let acc = 0;
       for (const bl of prog.blocchi) {
@@ -1056,7 +1070,7 @@ export async function apriStudio(ctx, prog) {
       g.fillStyle = tenue; arrot(g, X0, r.y, PW, r.h, 10); g.fill();
       const metà = r.y + r.h / 2 - 8, ampR = r.h / 2 - 14, hueR = tintaDi(r);
       { // onda morbida, specchiata: sopra la cresta, sotto il riflesso
-        const a = new Float32Array(nC); for (let c = 0; c < nC; c++) a[c] = ampiezza(r.k, barPx(c * COL), barPx(c * COL + COL));
+        const a = new Float32Array(nC); for (let c = 0; c < nC; c++) a[c] = ampiezzaC(r.k, barPx(c * COL), barPx(c * COL + COL));
         const b = liscia(a), su = [], giu = [];
         for (let c = 0; c < nC; c++) { const h = b[c] ? Math.max(1.5, b[c] * ampR) : 0.5; su.push(metà - h); giu.push(metà + h * 0.8); }
         g.beginPath(); g.moveTo(X0, su[0]);
@@ -1091,8 +1105,10 @@ export async function apriStudio(ctx, prog) {
       g.fillStyle = testo; g.fillText(et, X0 + 8, r.y + 12.5);
     }
     g.restore();
+    mare.fisso = !staSuonando();
+    if (mare.fisso && lanes.length) disegnaMare(g, tMare, false);      // da fermo il mare sta nello sfondo: niente lavoro a ogni fotogramma
     if (!lanes.length) { g.fillStyle = testo; g.font = '14px system-ui'; g.textBaseline = 'middle'; g.fillText('Tocca ＋ in alto per aggiungere una canzone o una parte', X0 + 6, (MT + MB) / 2); }
-    disegnaTestina();
+    disegnaTestina(true);
   }
   // disegna il mare al tempo t (secondi): strati dal fondo alla cresta, con increspature che scorrono
   function disegnaMare(g, t, suona) {
@@ -1129,8 +1145,8 @@ export async function apriStudio(ctx, prog) {
       // dentro l'acqua: increspature chiare che seguono la cresta e scorrono
       g.save(); g.clip();
       g.strokeStyle = scuro ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.28)'; g.lineWidth = 1.2;
-      for (let k = 1; k <= 3; k++) {
-        const off = k * 9, ys = new Float32Array(nC);
+      for (let k = 1; k <= 2; k++) {
+        const off = k * 10, ys = new Float32Array(nC);
         for (let c = 0; c < nC; c++) ys[c] = top[c] + off + Math.sin((X0 + c * COL) * 0.07 - t * (1.1 + k * 0.4) + k * 2 + i) * (1.5 + k);
         g.beginPath(); g.moveTo(X0, ys[0]); curva(ys, 1); g.stroke();
       }
@@ -1172,15 +1188,18 @@ export async function apriStudio(ctx, prog) {
     }
     g.restore();
   }
-  function disegnaTestina() {
+  function disegnaTestina(forza) {
     if (!L || !statico || !mare) return;
     const now = performance.now(), suona = staSuonando();
-    if (!fermo.matches) tMare += Math.min(0.05, (now - (ultimoFrame || now)) / 1000) * (suona ? 1 : 0.35);
+    if (suona && !forza && now - ultimoFrame < 30) return;          // mentre suona: 30 fotogrammi al secondo bastano
+    if (suona && mare.fisso) { disegna(); return; }                 // è appena partito: il mare esce dallo sfondo
+    if (!suona && !mare.fisso) { disegna(); return; }               // si è appena fermato: torna nello sfondo
+    if (suona && !fermo.matches) tMare += Math.min(0.05, (now - (ultimoFrame || now)) / 1000);
     ultimoFrame = now;
     const g = L.cv.getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, L.cv.width, L.cv.height); g.drawImage(statico, 0, 0);
     g.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
-    disegnaMare(g, tMare, suona);
+    if (!mare.fisso) disegnaMare(g, tMare, suona);
     // tratto scelto
     if (sel) {
       const x0 = L.xDi(sel.a), x1 = L.xDi(sel.b);
@@ -1194,13 +1213,7 @@ export async function apriStudio(ctx, prog) {
     }
     const lab = document.getElementById('st-tempo'); if (lab && !suona) lab.textContent = mmss(testina * tempo().bat);
   }
-  // il mare si muove piano anche da fermo (non se il telefono chiede meno movimento)
-  let animaRaf = 0, animaT = 0;
-  const anima = (now) => {
-    if (!stillHere() || !document.getElementById('s3-c')) { animaRaf = 0; return; }
-    if (!document.hidden && !staSuonando() && !fermo.matches && now - animaT > 40) { animaT = now; disegnaTestina(); }
-    animaRaf = requestAnimationFrame(anima);
-  };
+  // da fermo il mare non si muove: lo schermo non lavora e la batteria dura di più
   // chi c'è sotto il dito: righello, uno strato del mare (una parte), il cielo (tutto il mix) o la corsia da vicino
   const sottoDito = (x, y) => {
     if (y >= L.RY) return { tipo: 'righello' };
@@ -1549,7 +1562,7 @@ export async function apriStudio(ctx, prog) {
       if (b1 <= a0) b1 = a0 + (g.fine ? 0.25 : 1);
       sel = { a: Math.max(0, a0), b: Math.min(L.tot, b1) }; void b0;
       if (g.eventi) { selN.clear(); eventiCorsia(fuoco).filter((e) => !e.nota && e.x1 > sel.a && e.x0 < sel.b).forEach((e) => selN.add(e.chiave)); }
-      disegna(); disegnaStato();
+      disegnaPresto(); disegnaStato();
       lenteA(p.x, p.y, L.barDi(p.x) < g.bar0 ? sel.a : sel.b);
     }
     let bordoT = null;
@@ -1619,7 +1632,7 @@ export async function apriStudio(ctx, prog) {
         else g.stato = 'niente';
       }
       if (g.stato === 'ascolto' && Math.hypot(dx, dy) > 12) { ferma(); g.stato = 'niente'; }
-      if (g.stato === 'scorri') { const sp = vista.b - vista.a; vista.a = g.y0 >= L.RY + 50 ? g.va0 + (dx / L.PW) * L.tot : g.va0 - (dx / L.PW) * sp; vista.a = Math.max(0, Math.min(L.tot - sp, vista.a)); vista.b = vista.a + sp; disegna(); return; }   // sulla canzone in piccolo si trascina il riquadro
+      if (g.stato === 'scorri') { const sp = vista.b - vista.a; vista.a = g.y0 >= L.RY + 50 ? g.va0 + (dx / L.PW) * L.tot : g.va0 - (dx / L.PW) * sp; vista.a = Math.max(0, Math.min(L.tot - sp, vista.a)); vista.b = vista.a + sp; disegnaPresto(); return; }   // sulla canzone in piccolo si trascina il riquadro
       if (g.stato === 'seleziona') { g.p = p; selezionaA(p, now); }
       if (g.stato === 'volume') {
         const f = Math.pow(2, -dy / 140);
@@ -1700,12 +1713,16 @@ export async function apriStudio(ctx, prog) {
   // per le prove: come sono stati preparati i pezzi (durata, tono, tempo di calcolo)
   window.__s3pronti = async () => { const out = []; let acc = 0; for (const bl of prog.blocchi) { for (const p of bl.parti) { const f = finestra(p); if (!f || p.muto) continue; const t = performance.now(); const pr = await pronto({ bl, p, f }); const o = await carica(p.brano, p.parte, f); out.push({ parte: p.parte, battuta: acc, v: bl.velocita || 1, semi: semitoniDi(p), p: +pr.p.toFixed(4), a: +pr.a.toFixed(4), durOrig: +o.duration.toFixed(3), dur: +pr.buf.duration.toFixed(3), ms: Math.round(performance.now() - t), mod: (p.parole || []).length + (p.colpi || []).length, worker: !!lavoratore }); } acc += bl.battute; } return out; };
   window.__s3prepara = () => prepara();
+  window.__s3tempi = (n = 20) => {   // per le prove: quanto costa disegnare (ms)
+    const t = (fn) => { const t0 = performance.now(); for (let i = 0; i < n; i++) fn(); return +((performance.now() - t0) / n).toFixed(2); };
+    const g = L.cv.getContext('2d');
+    return { tutto: t(() => disegna()), soloSfondo: t(() => { g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(statico, 0, 0); }), mare: t(() => { g.setTransform(L.dpr, 0, 0, L.dpr, 0, 0); disegnaMare(g, performance.now() / 1000, true); }) };
+  };
   window.__s3vista = () => (L ? { va: +L.va.toFixed(2), vb: +L.vb.toFixed(2), tot: L.tot, sel: sel && { ...sel }, testina } : null);
   window.__s3sotto = (x, y) => (L ? sottoDito(x, y) : null);
   window.__s3eventi = () => { if (!fuoco || !L) return []; const r = L.righe.find((x) => x.k === fuoco); return eventiCorsia(fuoco).filter((e) => !e.nota && e.x0 >= L.va && e.x1 <= L.vb).map((e) => ({ x: L.xDi((e.x0 + e.x1) / 2), y: r.y + r.h - 14, p: e.ev.p || 'colpo', chiave: e.chiave })); };
   salvaLocale(prog);
   ridisegna();
-  animaRaf = requestAnimationFrame(anima);
   document.addEventListener('touchend', sblocca, { once: true, capture: true });
   document.addEventListener('click', sblocca, { once: true, capture: true });
   if (online) setTimeout(() => prepara().then(() => disegna()), 300);

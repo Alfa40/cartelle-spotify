@@ -77,9 +77,7 @@ body {
   position: sticky; top: 0; z-index: 4;
   display: flex; align-items: center; justify-content: space-between;
   padding: calc(env(safe-area-inset-top) + 10px) 20px 10px;
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: saturate(1.6) blur(16px);
-  -webkit-backdrop-filter: saturate(1.6) blur(16px);
+  background: color-mix(in srgb, var(--bg) 96%, transparent);   /* niente sfocatura dietro: scorrere costa meno batteria */
 }
 .top h1 { font-size: 1.15rem; font-weight: 900; margin: 0; letter-spacing: -.01em; display: flex; align-items: center; gap: 8px; }
 .top h1::before {
