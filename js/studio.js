@@ -2,9 +2,9 @@
 // gesti per accendere/spegnere, scegliere tratti, volume, velocità, ripetere e lavorare su ogni parola o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=35';
-import * as ST from './stira.js?v=35';
-import { elencoBrani } from './brani.js?v=35';
+import * as EF from './effetti.js?v=36';
+import * as ST from './stira.js?v=36';
+import { elencoBrani } from './brani.js?v=36';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -60,7 +60,8 @@ export const progettoVuoto = () => ({
 // ---------------------------------------------------------------- Studio
 // Tutta la canzone in una schermata: il mare (ogni parte è uno strato, la cresta è il mix) e in basso il righello
 // con sezioni e battute. Gesti (uguali dappertutto):
-//   tocco = scegli la parte (poi ▶ fa sentire solo quella) · trascina di lato = scegli un tratto (con lente) · trascina su/giù = volume
+//   righello: trascina = scorri la canzone · tocco = da dove ascoltare · in fondo la canzone in piccolo
+//   tocco = scegli la parte (poi ▶ fa sentire solo quella) · trascina di lato = scegli un pezzo (con lente) · trascina su/giù = volume
 //   due dita = più lento / più veloce · doppio tocco = ripeti il tratto · tieni premuto = dettaglio (parole, colpi)
 // In basso la barra di icone grandi apre un comando alla volta.
 export async function apriStudio(ctx, prog) {
@@ -74,7 +75,10 @@ export async function apriStudio(ctx, prog) {
   let fuoco = null;                                      // parte vista nel dettaglio (tieni premuto)
   let strumento = null;                                  // comando aperto in basso
   let testina = 0;                                       // dove parte l'ascolto (battute)
-  let vista = null;                                      // nel dettaglio: tratto ingrandito { a, b }
+  // la canzone non sta tutta nello schermo: se ne vede un tratto (scorrendo sul righello ci si muove)
+  const SPAN = 16;                                       // battute visibili
+  let vista = { a: 0, b: SPAN };                          // tratto visibile { a, b } in battute
+  let vistaPrima = null;                                  // dove si era prima di guardare una parte da vicino
   const selN = new Set();                                // parole/colpi scelti nel dettaglio
   const analisi = new Map();                             // note e colpi dei pezzi (dal PC)
   let online = await dj.refresh().catch(() => false);
@@ -205,7 +209,7 @@ export async function apriStudio(ctx, prog) {
     const qui = () => Promise.resolve(op === 'trasponi' ? ST.trasponi(canali, sr, x, ms) : ST.stira(canali, sr, x, ms));
     if (lavoratore === null) {
       try {
-        lavoratore = new Worker(new URL('./stira.js?v=35', import.meta.url), { type: 'module' });
+        lavoratore = new Worker(new URL('./stira.js?v=36', import.meta.url), { type: 'module' });
         lavoratore.onmessage = (ev) => { const a = attesi.get(ev.data.id); attesi.delete(ev.data.id); if (a) { if (ev.data.errore) a[1](new Error(ev.data.errore)); else a[0](ev.data.canali); } };
         lavoratore.onerror = () => { lavoratore = false; attesi.forEach(([, no]) => no(new Error('worker'))); attesi.clear(); };
       } catch { lavoratore = false; }
@@ -451,7 +455,7 @@ export async function apriStudio(ctx, prog) {
       if (x > fine + 0.1) { ferma(); return; }
       if (!lista) {
         testina = Math.max(inizio, x);
-        if (vista && (testina > vista.b || testina < vista.a)) { const sp = vista.b - vista.a; vista.a = Math.floor(testina); vista.b = vista.a + sp; disegna(); } else disegnaTestina();
+        if (vista && (testina > vista.b - (vista.b - vista.a) * 0.1 || testina < vista.a)) { const sp = vista.b - vista.a; vista.a = Math.max(0, testina - sp * 0.15); vista.b = vista.a + sp; disegna(); } else disegnaTestina();
       }
       const lab = document.getElementById('st-tempo');
       if (lab) { const sec = Math.max(0, Math.floor(x * bat)); lab.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
@@ -946,7 +950,7 @@ export async function apriStudio(ctx, prog) {
     const el = document.getElementById('s3-stato');
     const [a, b] = sel ? [sel.a, sel.b] : [0, totale()];
     const parte = corsiaSel ? `${PARTI[corsiaSel.split('|')[1]][0]} ${PARTI[corsiaSel.split('|')[1]][1]} di “${esc(titolo(corsiaSel.split('|')[0]))}”` : 'tutte le parti';
-    let t = sel ? `<b>${descrivi(a, b)}</b> · ${parte}${corsiaSel ? ' · ▶ solo questa' : ''}` : `<span class="muted">Tutta la canzone · trascina il dito di lato per scegliere un tratto</span>`;
+    let t = sel ? `<b>${descrivi(a, b)}</b> · ${parte}${corsiaSel ? ' · ▶ solo questa' : ''}` : `<span class="muted">Scorri sul righello per muoverti nella canzone · trascina sulla canzone per scegliere un pezzo</span>`;
     if (fuoco) t = `<b>🔍 ${PARTI[fuoco.split('|')[1]][1]}</b> da vicino · ▶ solo questa${selN.size ? ` · <b>${selN.size} scelti</b>` : ' · tocca una parola o un colpo'}`;
     el.innerHTML = `<span class="s3-stato-t">${t}</span>${fuoco ? '<button class="s3-x" data-azione="vista-sx" aria-label="Più indietro">◀</button><button class="s3-x" data-azione="vista-dx" aria-label="Più avanti">▶</button><button class="chip" data-azione="esci-fuoco">Esci</button>' : ''}${sel || corsiaSel || selN.size ? '<button class="s3-x" data-azione="desel" aria-label="Togli la scelta">✕</button>' : ''}`;
   }
@@ -968,7 +972,7 @@ export async function apriStudio(ctx, prog) {
     const W = area.clientWidth, H = area.clientHeight, dpr = devicePixelRatio || 1;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
     const lanes = corsie().sort((a, b) => (ORDINE[a.parte] ?? 3) - (ORDINE[b.parte] ?? 3));
-    const RH = 58, RY = H - RH;                                   // righello in basso
+    const RH = 68, RY = H - RH;                                   // righello in basso
     const fz = fuoco && lanes.find((l) => l.k === fuoco);
     const MT = 8, MB = fz ? Math.round(MT + Math.max(70, RY * 0.32)) : RY - 2;
     const righe = fz ? [{ ...fz, y: MB + 10, h: Math.max(60, RY - MB - 16) }] : [];
@@ -1009,9 +1013,17 @@ export async function apriStudio(ctx, prog) {
       g.fillStyle = testo; g.font = '700 13px system-ui'; g.textBaseline = 'middle';
       g.save(); g.beginPath(); g.rect(x0 + 3, RY, x1 - x0 - 6, 40); g.clip(); g.fillText(gr.nome, Math.max(x0, X0) + 9, RY + 20.5); g.restore();
     }
-    const passoT = sp > 96 ? 16 : sp > 48 ? 8 : sp > 16 ? 4 : 1;
+    const passoT = sp > 96 ? 16 : sp > 48 ? 8 : sp > 24 ? 4 : sp > 10 ? 2 : 1;
+    if (sp <= 24) { g.fillStyle = scuro ? 'rgba(255,255,255,.25)' : 'rgba(0,0,0,.2)'; for (let q = Math.ceil(va * 4); q <= (va + sp) * 4; q++) if (q % 4) g.fillRect(xDi(q / 4), RY + 41, 1, 3); }   // battiti
+    g.fillStyle = scuro ? '#a8a093' : '#8a8074';
+    for (let b = Math.ceil(va); b <= va + sp && sp <= 48; b++) g.fillRect(xDi(b), RY + 39, 1, 5);   // battute
     g.fillStyle = scuro ? '#a8a093' : '#8a8074'; g.font = '11px system-ui'; g.textBaseline = 'alphabetic';
     for (let b = Math.ceil(va / passoT) * passoT; b <= va + sp; b += passoT) { const x = xDi(b); g.fillRect(x, RY + 38, 1, 7); if (b < tot) g.fillText(String(b + 1), x + 3, RY + 50); }
+    // tutta la canzone in piccolo, in fondo al righello: il tratto chiaro è quello che vedi
+    { const y = RY + 58, h = 6, x = (b) => X0 + (b / tot) * PW;
+      for (const gr of gruppi()) { g.fillStyle = `hsl(${tinta(gr.nome)} 55% ${scuro ? 35 : 75}%)`; g.fillRect(x(gr.da), y, Math.max(1, x(gr.a) - x(gr.da) - 1), h); }
+      g.fillStyle = scuro ? 'rgba(255,255,255,.9)' : 'rgba(40,30,20,.75)'; arrot(g, x(va) - 1, y - 2, Math.max(6, x(va + sp) - x(va) + 2), h + 4, 4); g.lineWidth = 2; g.strokeStyle = g.fillStyle; g.stroke(); g.lineWidth = 1;
+      if (sel) { g.fillStyle = '#f0a24a'; g.fillRect(x(sel.a), y, Math.max(2, x(sel.b) - x(sel.a)), h); } }
     g.save(); g.beginPath(); g.rect(X0, 0, PW, RY); g.clip();
     // velocità diverse: un segno in cielo
     { let acc = 0; for (const bl of prog.blocchi) { if (bl.velocita && Math.abs(bl.velocita - 1) > 0.01) { g.fillStyle = testo; g.font = '700 12px system-ui'; g.fillText(bl.velocita < 1 ? '🐢' : '🐇', xDi(acc) + 4, MT + 14); } acc += bl.battute; } }
@@ -1483,7 +1495,7 @@ export async function apriStudio(ctx, prog) {
     if (az === 'rifai') rifai();
     if (az === 'claude') chiediClaude();
     if (az === 'desel') { sel = null; corsiaSel = null; selN.clear(); selW.clear(); ridisegna(); }
-    if (az === 'esci-fuoco') { fuoco = null; vista = null; selN.clear(); ridisegna(); }
+    if (az === 'esci-fuoco') { fuoco = null; vista = vistaPrima || { a: 0, b: SPAN }; vistaPrima = null; selN.clear(); ridisegna(); }
     if (az === 'vista-sx' || az === 'vista-dx') { const sp = vista.b - vista.a; vista.a += (az === 'vista-sx' ? -1 : 1) * sp * 0.75; vista.b = vista.a + sp; disegna(); }
   }
   // dal cassetto: la parte va nel tratto scelto (o in tutta la canzone)
@@ -1526,10 +1538,45 @@ export async function apriStudio(ctx, prog) {
       c2.fillStyle = '#000a'; c2.fillRect(0, lente.height - 18 * d, lente.width, 18 * d);
       c2.fillStyle = '#fff'; c2.font = `${11 * d}px system-ui`; c2.fillText(`battuta ${fmtB(bar)}${g.fine ? ' · battiti' : ''}`, 6 * d, lente.height - 5 * d);
     }
+    // scegliere un pezzo trascinando sulla canzone; vicino al bordo la canzone scorre da sola
+    function selezionaA(p, now) {
+      const vel = g.ult.length > 1 ? Math.abs(g.ult.at(-1).x - g.ult[0].x) / ((g.ult.at(-1).t - g.ult[0].t) / 1000 || 1) : 999;
+      if (!g.fine && now - g.inizioLente > 300 && vel < 45) g.fine = true;
+      if (g.fine && vel > 260) g.fine = false;
+      const b0 = snap(Math.min(g.bar0, L.barDi(p.x)), g.fine), b1raw = Math.max(g.bar0, L.barDi(p.x));
+      let b1 = g.fine ? Math.ceil(b1raw * 4 - EPS) / 4 : Math.ceil(b1raw - EPS);
+      const a0 = g.fine ? Math.floor(Math.min(g.bar0, L.barDi(p.x)) * 4 + EPS) / 4 : Math.floor(Math.min(g.bar0, L.barDi(p.x)) + EPS);
+      if (b1 <= a0) b1 = a0 + (g.fine ? 0.25 : 1);
+      sel = { a: Math.max(0, a0), b: Math.min(L.tot, b1) }; void b0;
+      if (g.eventi) { selN.clear(); eventiCorsia(fuoco).filter((e) => !e.nota && e.x1 > sel.a && e.x0 < sel.b).forEach((e) => selN.add(e.chiave)); }
+      disegna(); disegnaStato();
+      lenteA(p.x, p.y, L.barDi(p.x) < g.bar0 ? sel.a : sel.b);
+    }
+    let bordoT = null;
+    const bordo = () => {
+      if (!g || g.stato !== 'seleziona' || !g.p) { bordoT = null; return; }
+      const z = 36, x = g.p.x, sp = vista.b - vista.a;
+      const v = x < L.X0 + z ? -(L.X0 + z - x) / z : x > L.X0 + L.PW - z ? (x - (L.X0 + L.PW - z)) / z : 0;
+      if (v) { vista.a = Math.max(0, Math.min(L.tot - sp, vista.a + v * sp * 0.015)); vista.b = vista.a + sp; selezionaA(g.p, performance.now()); }
+      bordoT = requestAnimationFrame(bordo);
+    };
+    // dopo aver fatto scorrere il righello, la canzone scivola ancora un po'
+    let scivolo = 0;
+    const fermaScivolo = () => { cancelAnimationFrame(scivolo); scivolo = 0; };
+    const scivola = (vel) => {
+      let t0 = performance.now();
+      const passo = (t) => {
+        const dt = Math.min(0.05, (t - t0) / 1000); t0 = t; vel *= Math.pow(0.04, dt);
+        if (Math.abs(vel) < 25 || !L) { scivolo = 0; return; }
+        const sp = vista.b - vista.a; vista.a = Math.max(0, Math.min(L.tot - sp, vista.a - vel * dt / L.PW * sp)); vista.b = vista.a + sp; disegna();
+        scivolo = requestAnimationFrame(passo);
+      };
+      scivolo = requestAnimationFrame(passo);
+    };
     cv.addEventListener('pointerdown', (ev) => {
       try { cv.setPointerCapture(ev.pointerId); } catch { /* dito già alzato */ }
       const p = punto(ev);
-      dita.set(ev.pointerId, p);
+      dita.set(ev.pointerId, p); fermaScivolo();
       if (dita.size === 2) {                              // due dita: più lento / più veloce
         clearTimeout(g?.timer); if (g?.ascolto) ferma(); g = null;
         const [u, v] = [...dita.values()];
@@ -1543,7 +1590,7 @@ export async function apriStudio(ctx, prog) {
         navigator.vibrate?.(10);
         if (g.riga.tipo === 'corsia') {
           fuoco = fuoco === g.riga.k ? null : g.riga.k; selN.clear(); g.stato = 'fatto';
-          if (fuoco) { const sp = Math.min(8, totale()); const c0 = Math.floor(g.bar0 - sp / 2); vista = { a: Math.max(0, c0), b: Math.max(0, c0) + sp }; } else vista = null;
+          if (fuoco) { if (!vistaPrima) vistaPrima = { ...vista }; const sp = Math.min(8, totale()); const c0 = Math.floor(g.bar0 - sp / 2); vista = { a: Math.max(0, c0), b: Math.max(0, c0) + sp }; } else { vista = vistaPrima || { a: 0, b: SPAN }; vistaPrima = null; }
           ridisegna(); toast(fuoco ? `🔍 Dettaglio: ${PARTI[fuoco.split('|')[1]][1]} — tocca le parole o i colpi` : 'Fuori dal dettaglio', 1600); }
         else if (g.riga.tipo === 'onda') { g.stato = 'ascolto'; g.ascolto = true; suona({ da: snap(g.bar0, true), corsia: null }); disegnaBarra(); }
       }, 450);
@@ -1563,29 +1610,17 @@ export async function apriStudio(ctx, prog) {
       const dx = p.x - g.x0, dy = p.y - g.y0;
       if (g.stato === 'attesa' && Math.hypot(dx, dy) > 9) {
         clearTimeout(g.timer);
-        if (g.riga.tipo === 'righello' && vista) { g.stato = 'scorri'; g.va0 = vista.a; }
-        else if (g.riga.tipo === 'righello' || Math.abs(dx) >= Math.abs(dy)) {
-          g.stato = 'seleziona'; g.inizioLente = now;
+        if (g.riga.tipo === 'righello') { g.stato = 'scorri'; g.va0 = vista.a; fermaScivolo(); }
+        else if (Math.abs(dx) >= Math.abs(dy)) {
+          g.stato = 'seleziona'; g.inizioLente = now; if (!bordoT) bordoT = requestAnimationFrame(bordo);
           if (dentro(g.riga)) { g.eventi = true; selN.clear(); }
-          else { corsiaSel = g.riga.tipo === 'corsia' ? g.riga.k : null; }
+          else if (!(corsiaSel && g.riga.k === corsiaSel)) corsiaSel = null;   // un pezzo di tutta la canzone (o della parte già scelta col tocco)
         } else if (g.riga.tipo === 'onda' || g.riga.tipo === 'corsia') { g.stato = 'volume'; }
         else g.stato = 'niente';
       }
       if (g.stato === 'ascolto' && Math.hypot(dx, dy) > 12) { ferma(); g.stato = 'niente'; }
-      if (g.stato === 'scorri') { const sp = vista.b - vista.a; vista.a = g.va0 - (dx / L.PW) * sp; vista.b = vista.a + sp; disegna(); return; }
-      if (g.stato === 'seleziona') {
-        const vel = g.ult.length > 1 ? Math.abs(g.ult.at(-1).x - g.ult[0].x) / ((g.ult.at(-1).t - g.ult[0].t) / 1000 || 1) : 999;
-        if (!g.fine && now - g.inizioLente > 300 && vel < 45) g.fine = true;
-        if (g.fine && vel > 260) g.fine = false;
-        const b0 = snap(Math.min(g.bar0, L.barDi(p.x)), g.fine), b1raw = Math.max(g.bar0, L.barDi(p.x));
-        let b1 = g.fine ? Math.ceil(b1raw * 4 - EPS) / 4 : Math.ceil(b1raw - EPS);
-        const a0 = g.fine ? Math.floor(Math.min(g.bar0, L.barDi(p.x)) * 4 + EPS) / 4 : Math.floor(Math.min(g.bar0, L.barDi(p.x)) + EPS);
-        if (b1 <= a0) b1 = a0 + (g.fine ? 0.25 : 1);
-        sel = { a: Math.max(0, a0), b: Math.min(L.tot, b1) }; void b0;
-        if (g.eventi) { selN.clear(); eventiCorsia(fuoco).filter((e) => !e.nota && e.x1 > sel.a && e.x0 < sel.b).forEach((e) => selN.add(e.chiave)); }
-        disegna(); disegnaStato();
-        lenteA(p.x, p.y, L.barDi(p.x) < g.bar0 ? sel.a : sel.b);
-      }
+      if (g.stato === 'scorri') { const sp = vista.b - vista.a; vista.a = g.y0 >= L.RY + 50 ? g.va0 + (dx / L.PW) * L.tot : g.va0 - (dx / L.PW) * sp; vista.a = Math.max(0, Math.min(L.tot - sp, vista.a)); vista.b = vista.a + sp; disegna(); return; }   // sulla canzone in piccolo si trascina il riquadro
+      if (g.stato === 'seleziona') { g.p = p; selezionaA(p, now); }
       if (g.stato === 'volume') {
         const f = Math.pow(2, -dy / 140);
         g.f = Math.max(0.1, Math.min(4, f));
@@ -1614,7 +1649,7 @@ export async function apriStudio(ctx, prog) {
       if (!g) return;
       const q = g; g = null; clearTimeout(q.timer); bolla.hidden = true;
       if (q.stato === 'ascolto') { ferma(); disegnaBarra(); return; }
-      if (q.stato === 'scorri') return;
+      if (q.stato === 'scorri') { const u = q.ult; if (u.length > 1 && q.y0 < L.RY + 50) { const v = (u.at(-1).x - u[0].x) / ((u.at(-1).t - u[0].t) / 1000 || 1); if (Math.abs(v) > 150) scivola(v); } return; }
       if (q.stato === 'seleziona') { disegnaStato(); if (strumento) disegnaStrumento(); return; }
       if (q.stato === 'volume') {
         if (Math.abs(q.f - 1) < 0.04) return;
@@ -1637,6 +1672,10 @@ export async function apriStudio(ctx, prog) {
         return;
       }
       ultimoTap = { t: now, x: q.x0, riga: q.riga, pos, fatto: false, selPrima: sel && { ...sel }, corsiaPrima: corsiaSel };
+      if (q.riga.tipo === 'righello' && q.y0 >= L.RY + 50) {   // tocco sulla canzone in piccolo: si salta lì
+        const sp = vista.b - vista.a, b = Math.max(0, Math.min(L.tot, ((q.x0 - L.X0) / L.PW) * L.tot));
+        vista.a = Math.max(0, Math.min(L.tot - sp, b - sp / 2)); vista.b = vista.a + sp; testina = Math.floor(b); disegna(); if (staSuonando()) suona({ da: testina }); return;
+      }
       if (q.riga.tipo === 'righello') { testina = snap(q.bar0, true); if (staSuonando()) suona(sel && testina >= sel.a && testina < sel.b ? { da: testina, a: sel.b } : { da: testina }); else disegnaTestina(); return; }
       if (q.riga.tipo === 'onda') {
         const gr = gruppoA(q.bar0);
@@ -1661,6 +1700,7 @@ export async function apriStudio(ctx, prog) {
   // per le prove: come sono stati preparati i pezzi (durata, tono, tempo di calcolo)
   window.__s3pronti = async () => { const out = []; let acc = 0; for (const bl of prog.blocchi) { for (const p of bl.parti) { const f = finestra(p); if (!f || p.muto) continue; const t = performance.now(); const pr = await pronto({ bl, p, f }); const o = await carica(p.brano, p.parte, f); out.push({ parte: p.parte, battuta: acc, v: bl.velocita || 1, semi: semitoniDi(p), p: +pr.p.toFixed(4), a: +pr.a.toFixed(4), durOrig: +o.duration.toFixed(3), dur: +pr.buf.duration.toFixed(3), ms: Math.round(performance.now() - t), mod: (p.parole || []).length + (p.colpi || []).length, worker: !!lavoratore }); } acc += bl.battute; } return out; };
   window.__s3prepara = () => prepara();
+  window.__s3vista = () => (L ? { va: +L.va.toFixed(2), vb: +L.vb.toFixed(2), tot: L.tot, sel: sel && { ...sel }, testina } : null);
   window.__s3sotto = (x, y) => (L ? sottoDito(x, y) : null);
   window.__s3eventi = () => { if (!fuoco || !L) return []; const r = L.righe.find((x) => x.k === fuoco); return eventiCorsia(fuoco).filter((e) => !e.nota && e.x0 >= L.va && e.x1 <= L.vb).map((e) => ({ x: L.xDi((e.x0 + e.x1) / 2), y: r.y + r.h - 14, p: e.ev.p || 'colpo', chiave: e.chiave })); };
   salvaLocale(prog);
