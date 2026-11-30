@@ -312,7 +312,7 @@ class Studio:
                 f = sfuma(a1 - a0)[None, :]
                 seg[:, a0:a1] = y * f + seg[:, a0:a1] * (1 - f)
         # 2) parole e 3) colpi: spegnere, volume, ripetere, spostare, effetti solo su quel pezzetto
-        for m in list(pt.get("parole") or []) + list(pt.get("colpi") or []):
+        for m in list(pt.get("parole") or []) + list(pt.get("colpi") or []) + list(pt.get("note") or []):   # note: anche spente/volume/effetti
             a0, a1 = reg(m["da"], m["a"])
             if a1 - a0 < 64:
                 continue

@@ -2,9 +2,9 @@
 // gesti per accendere/spegnere, scegliere tratti, volume, velocità, ripetere e lavorare su ogni parola o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=38';
-import * as ST from './stira.js?v=38';
-import { elencoBrani } from './brani.js?v=38';
+import * as EF from './effetti.js?v=39';
+import * as ST from './stira.js?v=39';
+import { elencoBrani } from './brani.js?v=39';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -79,7 +79,8 @@ export async function apriStudio(ctx, prog) {
   const SPAN = 16;                                       // battute visibili
   let vista = { a: 0, b: SPAN };                          // tratto visibile { a, b } in battute
   let vistaPrima = null;                                  // dove si era prima di guardare una parte da vicino
-  const selN = new Set();                                // parole/colpi scelti nel dettaglio
+  const selN = new Set();                                // parole/colpi/note scelti nel dettaglio
+  let provaNota = null;                                  // mentre si trascina una nota: { chiavi, d } (semitoni in più)
   const analisi = new Map();                             // note e colpi dei pezzi (dal PC)
   let online = await dj.refresh().catch(() => false);
   document.body.classList.add('s3-attivo');
@@ -210,7 +211,7 @@ export async function apriStudio(ctx, prog) {
     const qui = () => Promise.resolve(op === 'trasponi' ? ST.trasponi(canali, sr, x, ms) : ST.stira(canali, sr, x, ms));
     if (lavoratore === null) {
       try {
-        lavoratore = new Worker(new URL('./stira.js?v=38', import.meta.url), { type: 'module' });
+        lavoratore = new Worker(new URL('./stira.js?v=39', import.meta.url), { type: 'module' });
         lavoratore.onmessage = (ev) => { const a = attesi.get(ev.data.id); attesi.delete(ev.data.id); if (a) { if (ev.data.errore) a[1](new Error(ev.data.errore)); else a[0](ev.data.canali); } };
         lavoratore.onerror = () => { lavoratore = false; attesi.forEach(([, no]) => no(new Error('worker'))); attesi.clear(); };
       } catch { lavoratore = false; }
@@ -247,7 +248,7 @@ export async function apriStudio(ctx, prog) {
     // quasi uguale: non si rifà il pezzo, si legge solo un filo più veloce/lento (il tono cambia di pochissimo, il tempo resta esatto)
     const uguale = Math.abs(a0 - 1) < 0.002, a = uguale ? 1 : a0, p = uguale ? r * v : p0;
     const kb = `${l.p.brano}|${l.p.parte}|${l.f.da.toFixed(2)}|${l.f.a.toFixed(2)}|${a.toFixed(4)}`;
-    const mods = { note: (l.p.note || []).filter((n) => Number(n.semitoni)), ev: [...(l.p.parole || []), ...(l.p.colpi || [])] };
+    const mods = { note: l.p.note || [], ev: [...(l.p.parole || []), ...(l.p.colpi || [])] };
     const conv = p / v;
     const kf = kb + '|' + (mods.note.length || mods.ev.length ? JSON.stringify([mods, l.p.parte === 'vocals', bat.toFixed(4), conv.toFixed(4)]) : '');
     if (finiti.has(kf)) { const x = finiti.get(kf); finiti.delete(kf); finiti.set(kf, x); return x; }
@@ -285,7 +286,7 @@ export async function apriStudio(ctx, prog) {
       const y = adatta(await calcola('trasponi', pezzo(a0, a1), sr, sem, ms), a1 - a0), f = sfuma(a1 - a0);
       ch.forEach((c, i) => { for (let j = 0; j < f.length; j++) c[a0 + j] = y[i][j] * f[j] + c[a0 + j] * (1 - f[j]); });
     }
-    for (const m of [...(l.p.parole || []), ...(l.p.colpi || [])]) {
+    for (const m of [...(l.p.parole || []), ...(l.p.colpi || []), ...(l.p.note || [])]) {   // le note: anche spente o più piano
       const [a0, a1] = reg(m.da, m.a);
       if (a1 - a0 < 64) continue;
       let pz = pezzo(a0, a1);
@@ -348,7 +349,18 @@ export async function apriStudio(ctx, prog) {
   // Ascolta da "da" ad "a" (battute del mix). lista/soloParte servono per ascoltare una parte da sola (cassetto).
   // parte da sentire da sola: quella vista da vicino o quella scelta (null = tutto il mix)
   const parteSola = () => fuoco || corsiaSel;
-  async function suona({ da = 0, a = null, lista = null, soloParte = null, corsia = lista || soloParte ? null : parteSola() } = {}) {
+  // ingrandire: f > 1 = più da vicino. "centro" (battuta) resta allo stesso punto dello schermo
+  const quanto = (sp) => (sp >= 1.95 ? `${Math.round(sp)} battute` : sp >= 0.95 ? '1 battuta' : `${Math.round(sp * 4)} battiti`);
+  function zoomVista(f, centro = null, base = null) {
+    const tot = Math.max(1, totale()), b0 = base || { ...vista }, sp0 = b0.b - b0.a;
+    const sp = Math.max(fuoco ? 0.5 : 2, Math.min(tot, sp0 / f));
+    const c = centro ?? b0.a + sp0 / 2, k = Math.max(0, Math.min(1, (c - b0.a) / sp0));
+    vista.a = Math.max(0, Math.min(tot - sp, c - k * sp)); vista.b = vista.a + sp;
+    return sp;
+  }
+  // sentire da sola una parola, un colpo o una nota (solo la parte vista da vicino)
+  const sentiEvento = (e) => suona({ da: Math.max(0, e.x0 - 0.02), a: e.x1 + 0.04, corsia: fuoco, segui: false });
+  async function suona({ da = 0, a = null, lista = null, soloParte = null, corsia = lista || soloParte ? null : parteSola(), segui = true } = {}) {
     ferma();
     const mia = sessione;
     ascolto = true;
@@ -457,7 +469,7 @@ export async function apriStudio(ctx, prog) {
       if (x > fine + 0.1) { ferma(); return; }
       if (!lista) {
         testina = Math.max(inizio, x);
-        if (vista && (testina > vista.b - (vista.b - vista.a) * 0.1 || testina < vista.a)) { const sp = vista.b - vista.a; vista.a = Math.max(0, testina - sp * 0.15); vista.b = vista.a + sp; disegna(); } else disegnaTestina();
+        if (segui && vista && (testina > vista.b - (vista.b - vista.a) * 0.1 || testina < vista.a)) { const sp = vista.b - vista.a; vista.a = Math.max(0, testina - sp * 0.15); vista.b = vista.a + sp; disegna(); } else disegnaTestina();
       }
       const lab = document.getElementById('st-tempo');
       if (lab) { const sec = Math.max(0, Math.floor(x * bat)); lab.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
@@ -892,36 +904,41 @@ export async function apriStudio(ctx, prog) {
       for (const p of bl.parti) {
         if (!diCorsia(k)(p)) continue;
         const pz = pezzoDi(p); if (!pz) continue;
-        let evs;
-        if (p.parte === 'vocals') {
-          evs = (det[p.brano]?.parole || []).filter((w) => w.da >= pz.da - 0.12 && w.a <= pz.a + 0.25).map((w) => ({ tipo: 'parola', i: w.i, p: w.p, da: w.da, a: w.a }));
-          const an = chiedi(p); (an?.note || []).forEach((n) => posizioni(bl, S, p, n.da).forEach((x0) => out.push({ nota: true, midi: n.midi, x0, x1: x0 + (n.a - n.da) / (tempo().bat) * rapporto(det[p.brano].bpm, tempo().bpm) ** -1 / (bl.velocita || 1), pid: p.id })));
-        } else {
-          evs = (chiedi(p)?.colpi || []).map((c) => ({ tipo: 'colpo', da: c.da, a: c.a, forza: c.forza }));
-        }
+        const an = chiedi(p);
+        let evs = p.parte === 'vocals'
+          ? (det[p.brano]?.parole || []).filter((w) => w.da >= pz.da - 0.12 && w.a <= pz.a + 0.25).map((w) => ({ tipo: 'parola', i: w.i, p: w.p, da: w.da, a: w.a }))
+          : (an?.colpi || []).map((c) => ({ tipo: 'colpo', da: c.da, a: c.a, forza: c.forza }));
+        // le note (voce e basso): ognuna si può sentire da sola e spostare su/giù
+        if (p.parte === 'vocals' || p.parte === 'bass') evs = evs.concat((an?.note || []).map((n) => ({ tipo: 'nota', da: n.da, a: n.a, midi: n.midi })));
         const { bpm, bat } = tempo(); const r = rapporto(det[p.brano].bpm, bpm); const v = bl.velocita || 1;
         for (const ev of evs) {
-          const m = (ev.tipo === 'parola' ? p.parole : p.colpi || [])?.find((x) => (ev.tipo === 'parola' ? x.i === ev.i : Math.abs(x.da - ev.da) < 0.002));
+          const m = listaMod(p, ev.tipo)?.find((x) => (ev.tipo === 'parola' ? x.i === ev.i : Math.abs(x.da - ev.da) < 0.002));
+          const sigla = ev.tipo === 'parola' ? 'w' + ev.i : (ev.tipo === 'nota' ? 'n' : 'c') + ev.da.toFixed(3);
           for (const x0 of posizioni(bl, S, p, ev.da)) {
             const x1 = Math.min(acc, x0 + (ev.a - ev.da) / r / v / bat);
-            if (x0 < acc) out.push({ chiave: `${p.id}|${ev.tipo === 'parola' ? 'w' + ev.i : 'c' + ev.da.toFixed(3)}`, pid: p.id, ev, x0, x1, m: m || {} });
+            if (x0 < acc) out.push({ chiave: `${p.id}|${sigla}`, pid: p.id, ev, x0, x1, m: m || {}, nota: ev.tipo === 'nota', midi: ev.midi });
           }
         }
       }
     }
     return out;
   }
+  const CAMPO = { parola: 'parole', nota: 'note', colpo: 'colpi' };
+  const listaMod = (p, tipo) => p[CAMPO[tipo]];
+  const NOMI = ['Do', 'Do♯', 'Re', 'Re♯', 'Mi', 'Fa', 'Fa♯', 'Sol', 'Sol♯', 'La', 'La♯', 'Si'];
+  const nomeNota = (m) => `${NOMI[((Math.round(m) % 12) + 12) % 12]}${Math.floor(Math.round(m) / 12) - 1}`;
+  const altezza = (e) => e.midi + Number(e.m.semitoni || 0);          // la nota come suona adesso
   function modEvento(pr, chiave, ev, fn) {
     const pid = chiave.split('|')[0];
     for (const bl of pr.blocchi) {
       const p = bl.parti.find((x) => x.id === pid); if (!p) continue;
-      const parola = ev.tipo === 'parola';
-      const lista = parola ? (p.parole = p.parole || []) : (p.colpi = p.colpi || []);
+      const parola = ev.tipo === 'parola', campo = CAMPO[ev.tipo] || 'colpi';
+      const lista = (p[campo] = p[campo] || []);
       let m = lista.find((x) => (parola ? x.i === ev.i : Math.abs(x.da - ev.da) < 0.002));
-      if (!m) { m = parola ? { i: ev.i, p: ev.p, da: ev.da, a: ev.a } : { da: ev.da, a: ev.a }; lista.push(m); }
+      if (!m) { m = parola ? { i: ev.i, p: ev.p, da: ev.da, a: ev.a } : ev.tipo === 'nota' ? { da: ev.da, a: ev.a, midi: ev.midi } : { da: ev.da, a: ev.a }; lista.push(m); }
       fn(m);
-      const vuoto = (x) => !Object.keys(x).some((kk) => !['i', 'p', 'da', 'a'].includes(kk) && x[kk] !== undefined && x[kk] !== false && !(kk === 'volume' && x[kk] === 1) && !(kk === 'velocita' && x[kk] === 1) && !(Array.isArray(x[kk]) && !x[kk].length));
-      if (parola) p.parole = p.parole.filter((x) => !vuoto(x)); else p.colpi = p.colpi.filter((x) => !vuoto(x));
+      const vuoto = (x) => !Object.keys(x).some((kk) => !['i', 'p', 'da', 'a', 'midi'].includes(kk) && x[kk] !== undefined && x[kk] !== false && !(kk === 'volume' && x[kk] === 1) && !(kk === 'velocita' && x[kk] === 1) && !(kk === 'semitoni' && !Number(x[kk])) && !(Array.isArray(x[kk]) && !x[kk].length));
+      p[campo] = p[campo].filter((x) => !vuoto(x));
     }
   }
   // su quali parole/colpi agire: quelli scelti, se no quello sotto il dito
@@ -965,8 +982,9 @@ export async function apriStudio(ctx, prog) {
     const [a, b] = sel ? [sel.a, sel.b] : [0, totale()];
     const parte = corsiaSel ? `${PARTI[corsiaSel.split('|')[1]][0]} ${PARTI[corsiaSel.split('|')[1]][1]} di “${esc(titolo(corsiaSel.split('|')[0]))}”` : 'tutte le parti';
     let t = sel ? `<b>${descrivi(a, b)}</b> · ${parte}${corsiaSel ? ' · ▶ solo questa' : ''}` : `<span class="muted">Scorri sul righello per muoverti nella canzone · trascina sulla canzone per scegliere un pezzo</span>`;
-    if (fuoco) t = `<b>🔍 ${PARTI[fuoco.split('|')[1]][1]}</b> da vicino · ▶ solo questa${selN.size ? ` · <b>${selN.size} scelti</b>` : ' · tocca una parola o un colpo'}`;
-    el.innerHTML = `<span class="s3-stato-t">${t}</span>${fuoco ? '<button class="s3-x" data-azione="vista-sx" aria-label="Più indietro">◀</button><button class="s3-x" data-azione="vista-dx" aria-label="Più avanti">▶</button><button class="chip" data-azione="esci-fuoco">Esci</button>' : ''}${sel || corsiaSel || selN.size ? '<button class="s3-x" data-azione="desel" aria-label="Togli la scelta">✕</button>' : ''}`;
+    const conNote = fuoco && /\|(vocals|bass)$/.test(fuoco);
+    if (fuoco) t = `<b>🔍 ${PARTI[fuoco.split('|')[1]][1]}</b>${selN.size ? ` · <b>${selN.size} scelti</b> · ▶ solo questa` : conNote ? ' · tocca una nota per sentirla, trascinala su o giù per cambiarla' : ' · tocca una parola o un colpo per sentirlo'}`;
+    el.innerHTML = `<span class="s3-stato-t">${t}</span>${fuoco ? '<button class="s3-x" data-azione="zoom-meno" aria-label="Rimpicciolisci">－</button><button class="s3-x" data-azione="zoom-piu" aria-label="Ingrandisci">＋</button><button class="chip" data-azione="esci-fuoco">Esci</button>' : ''}${sel || corsiaSel || selN.size ? '<button class="s3-x" data-azione="desel" aria-label="Togli la scelta">✕</button>' : ''}`;
   }
   function disegnaBarra() {
     const ic = [['effetti', '🎛️', 'Effetti'], ['volume', '🔊', 'Volume'], ['taglia', '✂️', 'Taglia'], ['play', '', ''], ['testo', '💬', 'Testo'], ['suoni', '💥', 'Suoni'], ['tempo', '♩', 'Tempo']];
@@ -1029,6 +1047,8 @@ export async function apriStudio(ctx, prog) {
     }
     const passoT = sp > 96 ? 16 : sp > 48 ? 8 : sp > 24 ? 4 : sp > 10 ? 2 : 1;
     if (sp <= 24) { g.fillStyle = scuro ? 'rgba(255,255,255,.25)' : 'rgba(0,0,0,.2)'; for (let q = Math.ceil(va * 4); q <= (va + sp) * 4; q++) if (q % 4) g.fillRect(xDi(q / 4), RY + 41, 1, 3); }   // battiti
+    if (sp <= 3) { g.fillStyle = scuro ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.14)'; for (let q = Math.ceil(va * 8); q <= (va + sp) * 8; q++) if (q % 2) g.fillRect(xDi(q / 8), RY + 42, 1, 2); }   // ottavi
+    if (sp <= 4) { g.fillStyle = scuro ? '#8d867b' : '#a39a8e'; g.font = '10px system-ui'; g.textBaseline = 'alphabetic'; for (let q = Math.ceil(va * 4); q <= (va + sp) * 4; q++) if (q % 4) g.fillText(`${Math.floor(q / 4) + 1}.${(q % 4) + 1}`, xDi(q / 4) + 2, RY + 50); }   // battiti numerati
     g.fillStyle = scuro ? '#a8a093' : '#8a8074';
     for (let b = Math.ceil(va); b <= va + sp && sp <= 48; b++) g.fillRect(xDi(b), RY + 39, 1, 5);   // battute
     g.fillStyle = scuro ? '#a8a093' : '#8a8074'; g.font = '11px system-ui'; g.textBaseline = 'alphabetic';
@@ -1085,9 +1105,29 @@ export async function apriStudio(ctx, prog) {
         g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.6; g.stroke(); g.lineWidth = 1;
       }
       const evs = eventiCorsia(r.k);
+      // le note: in alto, più su = più acuta (come un pianoforte messo di lato)
       const note = evs.filter((e) => e.nota);
-      if (note.length) { const mi = Math.min(...note.map((n) => n.midi)), ma = Math.max(...note.map((n) => n.midi)) + 1; g.fillStyle = scuro ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.45)';
-        note.forEach((n) => { const y = r.y + 6 + (1 - (n.midi - mi) / Math.max(1, ma - mi)) * (r.h * 0.45); g.fillRect(xDi(n.x0), y, Math.max(2, xDi(n.x1) - xDi(n.x0)), 3); }); }
+      L.note = []; L.zonaNote = null;
+      if (note.length) {
+        const ora = (e) => altezza(e) + (provaNota?.chiavi.has(e.chiave) ? provaNota.d : 0);
+        const vis = note.filter((n) => n.x1 > va && n.x0 < va + sp), pool = vis.length ? vis : note;
+        let mi = Math.min(...pool.map(ora), ...pool.map((n) => n.midi)), ma = Math.max(...pool.map(ora), ...pool.map((n) => n.midi));
+        if (ma - mi < 12) { const c = (mi + ma) / 2; mi = Math.floor(c - 6); ma = mi + 12; }
+        const nt = r.y + 30, nb = r.y + r.h * 0.6, yDi = (m) => nb - ((m - mi) / (ma - mi)) * (nb - nt);
+        const bh = Math.max(9, Math.min(16, ((nb - nt) / (ma - mi)) * 1.6));
+        L.zonaNote = { y0: nt - bh, y1: nb + bh };
+        g.font = '700 10px system-ui'; g.textBaseline = 'middle';
+        for (const n of vis) {
+          const x0 = xDi(n.x0), x1 = Math.max(x0 + 4, xDi(n.x1) - 1), y = yDi(ora(n)), scelto = selN.has(n.chiave);
+          const spost = ora(n) !== n.midi;
+          if (spost) { g.setLineDash([3, 3]); g.strokeStyle = scuro ? 'rgba(255,255,255,.45)' : 'rgba(0,0,0,.35)'; arrot(g, x0, yDi(n.midi) - bh / 2, x1 - x0, bh, 4); g.stroke(); g.setLineDash([]); }
+          g.fillStyle = n.m.muto ? (scuro ? 'rgba(255,255,255,.15)' : 'rgba(0,0,0,.12)') : scelto ? '#f0a24a' : `hsl(${hueR} 80% ${scuro ? 70 : 38}%)`;
+          arrot(g, x0, y - bh / 2, x1 - x0, bh, 4); g.strokeStyle = scuro ? 'rgba(20,18,16,.75)' : 'rgba(255,255,255,.85)'; g.lineWidth = 2.5; g.stroke(); g.lineWidth = 1; g.fill();
+          if (spost || (n.m.volume != null && n.m.volume !== 1) || (n.m.effetti || []).length) { g.strokeStyle = scelto ? '#b36b12' : '#f0a24a'; g.lineWidth = 2; g.stroke(); g.lineWidth = 1; }
+          if (x1 - x0 > 30 && bh >= 11) { g.fillStyle = scelto || scuro ? '#2a2520' : '#fff'; g.fillText(nomeNota(ora(n)), x0 + 4, y + 0.5); }
+          L.note.push({ e: n, x0, x1, y });
+        }
+      }
       g.font = '600 11px system-ui'; g.textBaseline = 'middle';
       for (const e of evs.filter((x) => !x.nota)) {
         const x0 = xDi(e.x0), x1 = Math.max(x0 + 3, xDi(e.x1));
@@ -1499,7 +1539,12 @@ export async function apriStudio(ctx, prog) {
       else {
         const k = parteSola();
         if (k) toast(`🎧 Solo ${PARTI[k.split('|')[1]][1].toLowerCase()} di “${titolo(k.split('|')[0])}”`, 1400);
-        if (sel) suona({ da: sel.a, a: sel.b }); else suona({ da: testina >= totale() - 0.1 ? 0 : testina });
+        if (sel) suona({ da: sel.a, a: sel.b });
+        else if (fuoco) {                                  // da vicino: dall'inizio del pezzo che si sta guardando, non della canzone
+          const sc = eventiCorsia(fuoco).filter((e) => selN.has(e.chiave));
+          if (sc.length) suona({ da: Math.max(0, Math.min(...sc.map((e) => e.x0)) - 0.02), a: Math.max(...sc.map((e) => e.x1)) + 0.04 });
+          else { const gr = gruppoA((vista.a + vista.b) / 2); suona({ da: gr.da, a: gr.a }); }
+        } else suona({ da: testina >= totale() - 0.1 ? 0 : testina });
       }
       disegnaBarra();
     }
@@ -1509,6 +1554,7 @@ export async function apriStudio(ctx, prog) {
     if (az === 'claude') chiediClaude();
     if (az === 'desel') { sel = null; corsiaSel = null; selN.clear(); selW.clear(); ridisegna(); }
     if (az === 'esci-fuoco') { fuoco = null; vista = vistaPrima || { a: 0, b: SPAN }; vistaPrima = null; selN.clear(); ridisegna(); }
+    if (az === 'zoom-piu' || az === 'zoom-meno') { const s0 = eventiCorsia(fuoco).filter((e) => selN.has(e.chiave)); zoomVista(az === 'zoom-piu' ? 2 : 0.5, s0.length ? (s0[0].x0 + s0.at(-1).x1) / 2 : null); disegna(); }
     if (az === 'vista-sx' || az === 'vista-dx') { const sp = vista.b - vista.a; vista.a += (az === 'vista-sx' ? -1 : 1) * sp * 0.75; vista.b = vista.a + sp; disegna(); }
   }
   // dal cassetto: la parte va nel tratto scelto (o in tutta la canzone)
@@ -1534,6 +1580,11 @@ export async function apriStudio(ctx, prog) {
     const dentro = (r) => r?.tipo === 'corsia' && r.k === fuoco && !r.mare;   // sulla corsia vista da vicino
     const punto = (ev) => { const rc = cv.getBoundingClientRect(); return { x: ev.clientX - rc.left, y: ev.clientY - rc.top }; };
     const eventoA = (k, bar) => eventiCorsia(k).filter((e) => !e.nota).find((e) => bar >= e.x0 - 0.06 && bar <= e.x1 + 0.06);
+    // la nota sotto il dito (la più vicina, con un po' di margine: le note piccole si prendono lo stesso)
+    const notaA = (x, y) => { let mig = null, dm = 1e9; for (const n of L?.note || []) { if (x < n.x0 - 8 || x > n.x1 + 8) continue; const d = Math.abs(y - n.y) + Math.max(0, n.x0 - x, x - n.x1); if (d < 16 && d < dm) { dm = d; mig = n.e; } } return mig; };
+    const suNote = (y) => !!L?.zonaNote && y >= L.zonaNote.y0 && y <= L.zonaNote.y1;
+    // le note da spostare: quelle scelte (se il dito è su una di loro), se no solo quella sotto il dito
+    const noteDa = (e) => (selN.has(e.chiave) ? eventiCorsia(fuoco).filter((x) => x.nota && selN.has(x.chiave)) : [e]);
     const mostraBolla = (testo, x, y) => { bolla.hidden = false; bolla.textContent = testo; bolla.style.transform = `translate(${Math.max(4, Math.min(L.W - 150, x - 70))}px, ${Math.max(4, y - 70)}px)`; };
     const snap = (bar, fine) => (fine ? q4(bar) : Math.round(bar));
     function lenteA(x, y, bar) {
@@ -1561,7 +1612,7 @@ export async function apriStudio(ctx, prog) {
       const a0 = g.fine ? Math.floor(Math.min(g.bar0, L.barDi(p.x)) * 4 + EPS) / 4 : Math.floor(Math.min(g.bar0, L.barDi(p.x)) + EPS);
       if (b1 <= a0) b1 = a0 + (g.fine ? 0.25 : 1);
       sel = { a: Math.max(0, a0), b: Math.min(L.tot, b1) }; void b0;
-      if (g.eventi) { selN.clear(); eventiCorsia(fuoco).filter((e) => !e.nota && e.x1 > sel.a && e.x0 < sel.b).forEach((e) => selN.add(e.chiave)); }
+      if (g.eventi) { selN.clear(); eventiCorsia(fuoco).filter((e) => !!e.nota === !!g.suNote && e.x1 > sel.a && e.x0 < sel.b).forEach((e) => selN.add(e.chiave)); }   // partendo dalle note si scelgono note, se no parole/colpi
       disegnaPresto(); disegnaStato();
       lenteA(p.x, p.y, L.barDi(p.x) < g.bar0 ? sel.a : sel.b);
     }
@@ -1590,27 +1641,35 @@ export async function apriStudio(ctx, prog) {
       try { cv.setPointerCapture(ev.pointerId); } catch { /* dito già alzato */ }
       const p = punto(ev);
       dita.set(ev.pointerId, p); fermaScivolo();
-      if (dita.size === 2) {                              // due dita: più lento / più veloce
-        clearTimeout(g?.timer); if (g?.ascolto) ferma(); g = null;
+      if (dita.size === 2) {                              // due dita: più lento / più veloce (sul righello: ingrandisci)
         const [u, v] = [...dita.values()];
-        pz = { d0: Math.hypot(u.x - v.x, u.y - v.y) || 1, x: (u.x + v.x) / 2, y: (u.y + v.y) / 2, f: 1 };
+        const zoom = g?.riga?.tipo === 'righello' || (u.y >= L.RY - 12 && v.y >= L.RY - 12);
+        clearTimeout(g?.timer); if (g?.ascolto) ferma(); g = null;
+        pz = { d0: Math.hypot(u.x - v.x, u.y - v.y) || 1, x: (u.x + v.x) / 2, y: (u.y + v.y) / 2, f: 1, zoom, base: { ...vista }, c: L.barDi((u.x + v.x) / 2) };
         return;
       }
       if (dita.size > 2) return;
       g = { x0: p.x, y0: p.y, x: p.x, y: p.y, t0: performance.now(), stato: 'attesa', riga: riga(p.x, p.y), bar0: L.barDi(p.x), ult: [] };
+      if (dentro(g.riga)) { g.nota = notaA(p.x, p.y); g.suNote = !!g.nota || suNote(p.y); }
       g.timer = setTimeout(() => {
         if (!g || g.stato !== 'attesa') return;
         navigator.vibrate?.(10);
         if (g.riga.tipo === 'corsia') {
           fuoco = fuoco === g.riga.k ? null : g.riga.k; selN.clear(); g.stato = 'fatto';
           if (fuoco) { if (!vistaPrima) vistaPrima = { ...vista }; const sp = Math.min(8, totale()); const c0 = Math.floor(g.bar0 - sp / 2); vista = { a: Math.max(0, c0), b: Math.max(0, c0) + sp }; } else { vista = vistaPrima || { a: 0, b: SPAN }; vistaPrima = null; }
-          ridisegna(); toast(fuoco ? `🔍 Dettaglio: ${PARTI[fuoco.split('|')[1]][1]} — tocca le parole o i colpi` : 'Fuori dal dettaglio', 1600); }
+          ridisegna(); toast(fuoco ? `🔍 ${PARTI[fuoco.split('|')[1]][1]} da vicino — ＋ o due dita sul righello per ingrandire` : 'Fuori dal dettaglio', 2200); }
         else if (g.riga.tipo === 'onda') { g.stato = 'ascolto'; g.ascolto = true; suona({ da: snap(g.bar0, true), corsia: null }); disegnaBarra(); }
       }, 450);
     });
     cv.addEventListener('pointermove', (ev) => {
       if (!dita.has(ev.pointerId)) return;
       const p = punto(ev); dita.set(ev.pointerId, p);
+      if (pz && dita.size === 2 && pz.zoom) {
+        const [u, v] = [...dita.values()];
+        const sp = zoomVista(Math.hypot(u.x - v.x, u.y - v.y) / pz.d0, pz.c, pz.base);
+        mostraBolla(`🔍 ${quanto(sp)}`, pz.x, Math.min(pz.y, L.RY));
+        disegnaPresto(); return;
+      }
       if (pz && dita.size === 2) {
         const [u, v] = [...dita.values()];
         pz.f = Math.max(0.5, Math.min(2, Math.hypot(u.x - v.x, u.y - v.y) / pz.d0));
@@ -1624,6 +1683,7 @@ export async function apriStudio(ctx, prog) {
       if (g.stato === 'attesa' && Math.hypot(dx, dy) > 9) {
         clearTimeout(g.timer);
         if (g.riga.tipo === 'righello') { g.stato = 'scorri'; g.va0 = vista.a; fermaScivolo(); }
+        else if (g.nota && Math.abs(dy) > Math.abs(dx)) { g.stato = 'tono'; g.semi = 0; g.sposta = noteDa(g.nota); }
         else if (Math.abs(dx) >= Math.abs(dy)) {
           g.stato = 'seleziona'; g.inizioLente = now; if (!bordoT) bordoT = requestAnimationFrame(bordo);
           if (dentro(g.riga)) { g.eventi = true; selN.clear(); }
@@ -1634,6 +1694,12 @@ export async function apriStudio(ctx, prog) {
       if (g.stato === 'ascolto' && Math.hypot(dx, dy) > 12) { ferma(); g.stato = 'niente'; }
       if (g.stato === 'scorri') { const sp = vista.b - vista.a; vista.a = g.y0 >= L.RY + 50 ? g.va0 + (dx / L.PW) * L.tot : g.va0 - (dx / L.PW) * sp; vista.a = Math.max(0, Math.min(L.tot - sp, vista.a)); vista.b = vista.a + sp; disegnaPresto(); return; }   // sulla canzone in piccolo si trascina il riquadro
       if (g.stato === 'seleziona') { g.p = p; selezionaA(p, now); }
+      if (g.stato === 'tono') {                           // nota su/giù: un semitono ogni 14 punti
+        const d = Math.max(-12, Math.min(12, Math.round(-dy / 14)));
+        if (d !== g.semi) { g.semi = d; navigator.vibrate?.(4); provaNota = { chiavi: new Set(g.sposta.map((e) => e.chiave)), d }; disegnaPresto(); }
+        const h = altezza(g.nota);
+        mostraBolla(`🎵 ${nomeNota(h)} → ${nomeNota(h + d)}${g.sposta.length > 1 ? ` · ${unici(g.sposta).length} note` : ''}`, p.x, p.y);
+      }
       if (g.stato === 'volume') {
         const f = Math.pow(2, -dy / 140);
         g.f = Math.max(0.1, Math.min(4, f));
@@ -1650,6 +1716,7 @@ export async function apriStudio(ctx, prog) {
       if (pz) {
         if (dita.size === 0) {
           const q = pz; pz = null; bolla.hidden = true;
+          if (q.zoom) { disegna(); return; }
           if (Math.abs(q.f - 1) > 0.05) {
             const bar = L.barDi(q.x);
             const r0 = dentro(riga(q.x, q.y)) ? eventoA(fuoco, bar) : null;
@@ -1664,6 +1731,14 @@ export async function apriStudio(ctx, prog) {
       if (q.stato === 'ascolto') { ferma(); disegnaBarra(); return; }
       if (q.stato === 'scorri') { const u = q.ult; if (u.length > 1 && q.y0 < L.RY + 50) { const v = (u.at(-1).x - u[0].x) / ((u.at(-1).t - u[0].t) / 1000 || 1); if (Math.abs(v) > 150) scivola(v); } return; }
       if (q.stato === 'seleziona') { disegnaStato(); if (strumento) disegnaStrumento(); return; }
+      if (q.stato === 'tono') {
+        provaNota = null;
+        if (!q.semi) { disegna(); return; }
+        const h = altezza(q.nota);
+        conEventi(q.sposta, (m) => { const s = Math.max(-12, Math.min(12, Number(m.semitoni || 0) + q.semi)); if (s) m.semitoni = s; else delete m.semitoni; }, `🎵 ${nomeNota(h)} → ${nomeNota(h + q.semi)}`);
+        sentiEvento(q.nota);                              // si risente subito com'è adesso
+        return;
+      }
       if (q.stato === 'volume') {
         if (Math.abs(q.f - 1) < 0.04) return;
         if (dentro(q.riga)) { const e = eventoA(fuoco, q.bar0); const evs = eventiScelti(e); if (evs.length) conEventi(evs, (m) => { m.volume = Math.max(0, Math.min(2, Math.round((m.volume ?? 1) * q.f * 100) / 100)); }, `${q.f > 1 ? '🔊' : '🔉'} Volume di ${unici(evs).length} parole/colpi`); return; }
@@ -1680,7 +1755,7 @@ export async function apriStudio(ctx, prog) {
         const u = ultimoTap; ultimoTap = null;
         sel = u.selPrima; corsiaSel = u.corsiaPrima;            // il primo tocco non deve cambiare il tratto da ripetere
         if (u.fatto && pos === u.pos + 1) annulla(true);          // il primo tocco aveva acceso/spento: si torna indietro
-        if (dentro(q.riga)) { const e = eventoA(fuoco, q.bar0); if (e) { const n = ((e.m.ripeti || 1) % 4) + 1; conEventi(eventiScelti(e), (m) => { m.ripeti = n > 1 ? n : undefined; }, n > 1 ? `⟳ “${e.ev.p || 'colpo'}” ×${n}` : 'Ripetizione tolta'); } return; }
+        if (dentro(q.riga)) { const e = q.nota || eventoA(fuoco, q.bar0); if (e) { const n = ((e.m.ripeti || 1) % 4) + 1; conEventi(eventiScelti(e), (m) => { m.ripeti = n > 1 ? n : undefined; }, n > 1 ? `⟳ “${e.ev.p || (e.nota ? nomeNota(altezza(e)) : 'colpo')}” ×${n}` : 'Ripetizione tolta'); } return; }
         if (q.riga.tipo === 'onda' || q.riga.tipo === 'corsia') { const [a, b] = zonaDi(q.bar0); ripetiTratto(a, b); }
         return;
       }
@@ -1697,7 +1772,8 @@ export async function apriStudio(ctx, prog) {
       }
       if (q.riga.tipo === 'corsia') {
         // il tocco non accende né spegne più niente: sceglie (per spegnere ci sono Volume e Testo)
-        if (dentro(q.riga)) { const e = eventoA(fuoco, q.bar0); if (e) { if (selN.has(e.chiave)) selN.delete(e.chiave); else selN.add(e.chiave); disegna(); disegnaStato(); } return; }
+        // da vicino il tocco sceglie la nota (o la parola, il colpo) e la fa sentire da sola
+        if (dentro(q.riga)) { const e = q.nota || (q.suNote ? null : eventoA(fuoco, q.bar0)); if (e) { if (selN.has(e.chiave)) selN.delete(e.chiave); else selN.add(e.chiave); disegna(); disegnaStato(); sentiEvento(e); } return; }
         const gr = gruppoA(q.bar0);
         if (corsiaSel === q.riga.k && sel && Math.abs(sel.a - gr.da) < EPS && Math.abs(sel.b - gr.a) < EPS) { sel = null; corsiaSel = null; }
         else { corsiaSel = q.riga.k; if (!sel || q.bar0 < sel.a - EPS || q.bar0 > sel.b + EPS) sel = { a: gr.da, b: gr.a }; }
@@ -1705,7 +1781,7 @@ export async function apriStudio(ctx, prog) {
       }
     };
     cv.addEventListener('pointerup', fine);
-    cv.addEventListener('pointercancel', (ev) => { dita.delete(ev.pointerId); if (g?.ascolto) ferma(); clearTimeout(g?.timer); g = null; pz = null; lente.hidden = true; bolla.hidden = true; });
+    cv.addEventListener('pointercancel', (ev) => { dita.delete(ev.pointerId); if (provaNota) { provaNota = null; disegnaPresto(); } if (g?.ascolto) ferma(); clearTimeout(g?.timer); g = null; pz = null; lente.hidden = true; bolla.hidden = true; });
     s3.addEventListener('contextmenu', (ev) => ev.preventDefault());
     s3.addEventListener('selectstart', (ev) => { if (!ev.target.closest('input, textarea')) ev.preventDefault(); });
   }
@@ -1720,6 +1796,7 @@ export async function apriStudio(ctx, prog) {
   };
   window.__s3vista = () => (L ? { va: +L.va.toFixed(2), vb: +L.vb.toFixed(2), tot: L.tot, sel: sel && { ...sel }, testina } : null);
   window.__s3sotto = (x, y) => (L ? sottoDito(x, y) : null);
+  window.__s3note = () => (L?.note || []).map((n) => ({ x: (n.x0 + n.x1) / 2, y: n.y, nome: nomeNota(altezza(n.e)), semi: Number(n.e.m.semitoni || 0), chiave: n.e.chiave }));
   window.__s3eventi = () => { if (!fuoco || !L) return []; const r = L.righe.find((x) => x.k === fuoco); return eventiCorsia(fuoco).filter((e) => !e.nota && e.x0 >= L.va && e.x1 <= L.vb).map((e) => ({ x: L.xDi((e.x0 + e.x1) / 2), y: r.y + r.h - 14, p: e.ev.p || 'colpo', chiave: e.chiave })); };
   salvaLocale(prog);
   ridisegna();

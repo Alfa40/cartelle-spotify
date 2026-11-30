@@ -303,7 +303,7 @@ def analisi_pezzo(bid: str, parte: str, da: float, a: float) -> dict:
     da, a = max(0.0, round(da, 2)), round(a, 2)
     cart = AN / "pezzi"
     cart.mkdir(exist_ok=True)
-    f = cart / f"{bid}.{parte}.{da:.2f}-{a:.2f}.json"
+    f = cart / f"{bid}.{parte}.{da:.2f}-{a:.2f}{'.v2' if parte == 'bass' else ''}.json"   # v2: il basso ha anche le note
     if f.exists():
         return json.loads(f.read_text(encoding="utf-8"))
     sr = 22050
@@ -313,8 +313,9 @@ def analisi_pezzo(bid: str, parte: str, da: float, a: float) -> dict:
         stem.separa(b)
         y, _ = librosa.load(str(stem.cartella(b) / f"{parte}.flac"), sr=sr, mono=True, offset=da, duration=a - da)
     out = {"note": [], "colpi": []}
-    if parte == "vocals":
-        f0, voiced, _ = librosa.pyin(y, fmin=70, fmax=1000, sr=sr, frame_length=2048, hop_length=256)
+    if parte in ("vocals", "bass"):   # note con la loro altezza: voce e basso suonano una nota alla volta
+        fmin, fmax, fl = (70, 1000, 2048) if parte == "vocals" else (30, 400, 4096)
+        f0, voiced, _ = librosa.pyin(y, fmin=fmin, fmax=fmax, sr=sr, frame_length=fl, hop_length=256)
         tempi = librosa.times_like(f0, sr=sr, hop_length=256)
         midi = np.where(voiced, librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0)), np.nan)
         cur = None
@@ -334,7 +335,7 @@ def analisi_pezzo(bid: str, parte: str, da: float, a: float) -> dict:
             out["note"].append(cur)
         out["note"] = [{"da": round(da + x["da"], 3), "a": round(da + x["a"] + 0.03, 3), "midi": x["midi"]}
                        for x in out["note"] if x["a"] - x["da"] >= 0.09]
-    else:
+    if parte != "vocals":
         on = librosa.onset.onset_detect(y=y, sr=sr, hop_length=256, units="time", backtrack=True)
         rms = librosa.feature.rms(y=y, hop_length=256)[0]
         tt = list(on) + [len(y) / sr]
