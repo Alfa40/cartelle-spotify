@@ -2,7 +2,7 @@
 // fino alla singola parola, nota cantata o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=28';
+import * as EF from './effetti.js?v=29';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -71,7 +71,9 @@ export async function apriStudio(ctx, prog) {
   let altezza = Number(localStorage.getItem('sp_s2_h')) || Math.round(innerHeight * 0.46);
   const selW = new Set(), selC = new Set(), selN = new Set();   // parole, colpi, note selezionati
   const analisi = new Map();                             // note e colpi dei pezzi (dal PC)
-  const corsieExtra = [];                                // tracce aggiunte ancora senza pezzi
+  const corsieExtra = [];
+  let ambito = 'qui';                                    // 'qui' | 'alcune' | 'tutto': dove valgono le modifiche
+  const sezScelte = new Set();                           // sezioni scelte con "Alcune sezioni"                                // tracce aggiunte ancora senza pezzi
   let online = await dj.refresh().catch(() => false);
   document.body.classList.add('s2-attivo');
 
@@ -554,6 +556,29 @@ export async function apriStudio(ctx, prog) {
   };
   const clipDi = (id) => { for (const b of prog.blocchi) { const p = b.parti.find((x) => x.id === id); if (p) return [b, p]; } return [null, null]; };
   const blocco = (id) => prog.blocchi.find((b) => b.id === id);
+  // Su cosa agiscono i comandi: la sezione/il pezzo toccato, alcune sezioni o tutta la canzone
+  const bloccoSel = () => sel?.tipo === 'clip' ? clipDi(sel.id)[0]?.id : sel?.id;
+  const bloccoIds = () => {
+    const b0 = bloccoSel();
+    if (ambito === 'tutto') return prog.blocchi.map((b) => b.id);
+    if (ambito === 'alcune') return prog.blocchi.map((b) => b.id).filter((id) => id === b0 || sezScelte.has(id));
+    return [b0];
+  };
+  const bersagli = (pr = prog) => {      // [pezzo, sezione] su cui agire quando è selezionato un pezzo
+    const [, p0] = clipDi(sel.id); if (!p0) return [];
+    if (ambito === 'qui') return pr.blocchi.flatMap((b) => b.parti.filter((x) => x.id === p0.id).map((x) => [x, b]));
+    const ids = bloccoIds();
+    return pr.blocchi.filter((b) => ids.includes(b.id)).flatMap((b) => b.parti.filter((x) => x.brano === p0.brano && x.parte === p0.parte).map((x) => [x, b]));
+  };
+  // applica a un'altra lista solo gli effetti cambiati (aggiunti, tolti o regolati) nella lista mostrata
+  const chiaveEff = (e) => (e.tipo === 'sweep' ? 'sweep_su' : e.tipo);
+  const deltaEff = (vecchia, nuova, lista) => {
+    const v = new Map(vecchia.map((e) => [chiaveEff(e), e])), n = new Map(nuova.map((e) => [chiaveEff(e), e]));
+    let out = (lista || []).map((e) => ({ ...e }));
+    for (const [k, e] of n) { const o = v.get(k); if (!o || JSON.stringify(o) !== JSON.stringify(e)) { out = out.filter((x) => chiaveEff(x) !== k); out.push({ ...e }); } }
+    for (const k of v.keys()) if (!n.has(k)) out = out.filter((x) => chiaveEff(x) !== k);
+    return out;
+  };
   const tipoSel = () => {
     if (!sel) return 'mix';
     if (sel.tipo === 'clip') { const [, p] = clipDi(sel.id); if (!p) { sel = null; return 'mix'; } return p.parte === 'vocals' ? 'voce' : 'strumento'; }
@@ -599,9 +624,11 @@ export async function apriStudio(ctx, prog) {
         </div>
         <div class="s2-sel" id="s2-sel"></div>
         <nav class="s2-schede" id="s2-schede"></nav>
+        <div class="s2-amb" id="s2-amb"></div>
         <div class="s2-cont" id="s2-cont"></div>
       </section>
     </div>`;
+    document.body.style.setProperty('--isp-h', altezza + 'px');
     gesti();
   }
   function disegnaTop() {
@@ -620,8 +647,10 @@ export async function apriStudio(ctx, prog) {
     const lanes = corsie();
     const px = zoom;
     const tacche = []; for (let b = 0; b <= tot; b += 4) tacche.push(`<span class="s2-tacca" style="left:${b * px}px">${b + 1}</span>`);
-    const riga = (etic, area, extra = '') => `<div class="s2-riga ${extra}"><div class="s2-etic">${etic}</div><div class="s2-area" style="width:${tot * px + 40}px">${area}</div></div>`;
-    const sezioni = prog.blocchi.map((b) => `<div class="s2-sez ${sel?.tipo === 'blocco' && sel.id === b.id ? 'sel' : ''}" data-blocco="${esc(b.id)}" style="left:${ini.get(b.id) * px}px;width:${b.battute * px}px">
+    const riga = (etic, area, extra = '', k = '') => `<div class="s2-riga ${extra}"><div class="s2-etic" ${k ? `data-etic="${esc(k)}"` : ''}>${etic}</div><div class="s2-area" style="width:${tot * px + 40}px">${area}</div></div>`;
+    const ids = sel && ambito !== 'qui' && sel.tipo !== 'cella' ? new Set(bloccoIds()) : new Set();
+    const bers = sel?.tipo === 'clip' && ambito !== 'qui' ? new Set(bersagli().map(([x]) => x.id)) : new Set();
+    const sezioni = prog.blocchi.map((b) => `<div class="s2-sez ${sel?.tipo === 'blocco' && sel.id === b.id ? 'sel' : ''} ${ids.has(b.id) ? 'scelta' : ''}" data-blocco="${esc(b.id)}" style="left:${ini.get(b.id) * px}px;width:${b.battute * px}px">
       <span class="nome">${esc(b.nome)}</span><small>${b.battute}</small>${(b.effetti || []).length || (b.suoni || []).length ? '<i>✨</i>' : ''}<span class="s2-bordo" data-bordo="${esc(b.id)}"></span></div>`).join('');
     const clipHtml = (b, p) => {
       const x = (ini.get(b.id) + Number(p.entra || 0)) * px;
@@ -631,14 +660,14 @@ export async function apriStudio(ctx, prog) {
       const gemelli = b.parti.filter((y) => y.brano === p.brano && y.parte === p.parte);
       const gi = gemelli.indexOf(p), gn = gemelli.length;
       const alto = gn > 1 ? `top:${4 + gi * Math.floor(50 / gn)}px;bottom:auto;height:${Math.floor(50 / gn) - 2}px;` : '';
-      return `<div class="s2-clip ${gn > 1 ? 'fitto' : ''} ${p.muto ? 'muto' : ''} ${sel?.tipo === 'clip' && sel.id === p.id ? 'sel' : ''}" data-clip="${esc(p.id)}" style="left:${x}px;width:${n * px - 2}px;${alto}--c:${COLORI[p.parte] || 0}">
+      return `<div class="s2-clip ${bers.has(p.id) && p.id !== sel?.id ? 'bersaglio' : ''} ${gn > 1 ? 'fitto' : ''} ${p.muto ? 'muto' : ''} ${sel?.tipo === 'clip' && sel.id === p.id ? 'sel' : ''}" data-clip="${esc(p.id)}" style="left:${x}px;width:${n * px - 2}px;${alto}--c:${COLORI[p.parte] || 0}">
         <span>${esc(nomePezzo(p))}</span>${ic || mod ? `<small>${ic}${mod ? ' ✎' + mod : ''}</small>` : ''}</div>`;
     };
     const corsieHtml = lanes.map((l) => {
       const celle = prog.blocchi.map((b) => `<div class="s2-cella ${sel?.tipo === 'cella' && sel.id === b.id && sel.corsia === l.k ? 'sel' : ''}" data-cella="${esc(b.id)}" data-corsia="${esc(l.k)}" style="left:${ini.get(b.id) * px}px;width:${b.battute * px}px"></div>`).join('');
       const clips = prog.blocchi.flatMap((b) => b.parti.filter((p) => p.brano + '|' + p.parte === l.k).map((p) => clipHtml(b, p))).join('');
       const [ico, nome] = PARTI[l.parte] || ['•', l.parte];
-      return riga(`<span class="ico" style="--c:${COLORI[l.parte]}">${ico}</span><span class="t"><b>${esc(titolo(l.brano))}</b><small>${nome}</small></span>`, celle + clips);
+      return riga(`<span class="ico" style="--c:${COLORI[l.parte]}">${ico}</span><span class="t"><b>${esc(titolo(l.brano))}</b><small>${nome}</small></span>`, celle + clips, '', l.k);
     }).join('');
     const baseHtml = prog.stile ? riga(`<span class="ico" style="--c:170">🎛️</span><span class="t"><b>Base DJ AI</b><small>${esc(ctx.nomeStile(prog.stile))}</small></span>`,
       prog.blocchi.map((b) => `<div class="s2-clip base ${b.base === 'silenzio' ? 'muto' : ''}" data-blocco="${esc(b.id)}" style="left:${ini.get(b.id) * px}px;width:${b.battute * px - 2}px;--c:170"><span>${esc((BASI.find((x) => x[0] === b.base) || ['', 'Pieno'])[1])}</span></div>`).join('')) : '';
@@ -654,15 +683,34 @@ export async function apriStudio(ctx, prog) {
     const tabs = SCHEDE[t];
     if (!tabs.some(([k]) => k === scheda[t])) scheda[t] = tabs[0][0];
     let titoloSel = '<span class="muted">Niente selezionato: tocca una sezione o un pezzo</span>';
-    if (t === 'blocco') { const b = blocco(sel.id); titoloSel = `<b>${esc(b.nome)}</b> <span class="muted small-text">sezione · ${b.battute} battute</span>`; }
-    if (t === 'voce' || t === 'strumento') { const [b, p] = clipDi(sel.id); titoloSel = `<span class="ico" style="--c:${COLORI[p.parte]}">${PARTI[p.parte][0]}</span> <b>${esc(titolo(p.brano))}</b> <span class="muted small-text">${PARTI[p.parte][1]} · in “${esc(b.nome)}”</span>${p.muto ? ' <span class="badge">spenta</span>' : ''}`; }
+    if (t === 'blocco') { const b = blocco(sel.id); titoloSel = ambito === 'qui' ? `<b>${esc(b.nome)}</b> <span class="muted small-text">sezione · ${b.battute} battute</span>` : `<b>${ambito === 'tutto' ? 'Tutta la canzone' : bloccoIds().map((id) => esc(blocco(id).nome)).join(' + ')}</b> <span class="muted small-text">${bloccoIds().length} sezioni</span>`; }
+    if (t === 'voce' || t === 'strumento') { const [b, p] = clipDi(sel.id); titoloSel = `<span class="ico" style="--c:${COLORI[p.parte]}">${PARTI[p.parte][0]}</span> <b>${esc(titolo(p.brano))}</b> <span class="muted small-text">${PARTI[p.parte][1]} · ${ambito === 'tutto' ? 'tutta la canzone' : ambito === 'alcune' ? `${bloccoIds().length} sezioni` : `in “${esc(b.nome)}”`}</span>${p.muto ? ' <span class="badge">spenta</span>' : ''}`; }
     if (t === 'cella') { const [, part] = sel.corsia.split('|'); titoloSel = `<b>${esc(titolo(sel.corsia.split('|')[0]))}</b> <span class="muted small-text">${PARTI[part][1]} · in “${esc(blocco(sel.id).nome)}”</span>`; }
     document.getElementById('s2-sel').innerHTML = titoloSel + (sel ? ' <button class="link" data-azione="desel">✕</button>' : '');
     document.getElementById('s2-schede').innerHTML = tabs.length > 1 ? tabs.map(([k, n]) => `<button class="${scheda[t] === k ? 'on' : ''}" data-scheda="${k}">${n}</button>`).join('') : '';
+    const conAmbito = ['blocco', 'voce', 'strumento'].includes(t) && !['parole', 'note', 'colpi'].includes(scheda[t]);
+    document.getElementById('s2-amb').innerHTML = conAmbito ? ambitoHtml(t) : '';
     const cont = document.getElementById('s2-cont');
     cont.innerHTML = contenuto(t, scheda[t]);
     if (t === 'voce' && scheda.voce === 'note') caricaAnalisi('note');
     if (t === 'strumento' && scheda.strumento === 'colpi') caricaAnalisi('colpi');
+  }
+
+  function ambitoHtml(t) {
+    const b0 = bloccoSel();
+    const qui = 'Solo qui';
+    let info = '';
+    if (ambito !== 'qui') {
+      const ids = bloccoIds();
+      if (t === 'blocco') info = `Le modifiche valgono per <b>${ids.length} ${ids.length === 1 ? 'sezione' : 'sezioni'}</b>`;
+      else {
+        const n = bersagli().length, manca = ids.length - new Set(bersagli().map(([, b]) => b.id)).size;
+        info = `Le modifiche valgono per <b>${n} ${n === 1 ? 'pezzo' : 'pezzi'}</b> di questa traccia${manca ? ` · in ${manca} ${manca === 1 ? 'sezione manca' : 'sezioni manca'}: <button class="link" data-clip-az="metti">mettilo</button>` : ''}`;
+      }
+    }
+    return `<div class="chips s2-amb-scelta">${[['qui', qui], ['alcune', 'Alcune sezioni'], ['tutto', 'Tutta la canzone']].map(([v, l]) => `<button class="chip ${ambito === v ? 'on' : ''}" data-ambito="${v}">${l}</button>`).join('')}</div>
+      ${ambito === 'alcune' ? `<div class="chips s2-amb-sez">${prog.blocchi.map((b) => `<button class="chip ${b.id === b0 || sezScelte.has(b.id) ? 'on' : ''}" data-ambito-sez="${esc(b.id)}" ${b.id === b0 ? 'disabled' : ''}>${b.id === b0 ? '✓ ' : ''}${esc(b.nome)}</button>`).join('')}</div>` : ''}
+      ${info ? `<p class="s2-amb-info">${info}${ambito === 'alcune' ? ' · tocca le sezioni qui sopra o nella riga in alto' : ''}</p>` : ''}`;
   }
 
   // ---------------- contenuto delle schede
@@ -702,7 +750,8 @@ export async function apriStudio(ctx, prog) {
     const i = prog.blocchi.indexOf(bl);
     if (k === 'blocco') return sez('Durata', `<div class="row"><button class="small" data-batt="-2">−</button><b>${bl.battute} battute</b><button class="small" data-batt="2">+</button>
         <button class="small" data-batt="-${bl.battute > 8 ? 8 : 0}">−8</button><button class="small" data-batt="8">+8</button></div>`)
-      + sez('Volume', `<label class="st-slider">Sezione <input type="range" min="0" max="1.5" step="0.05" value="${bl.volume ?? 1}" data-campo-b="volume"></label>
+      + sez('Volume', `<label class="st-slider">Sezione <input type="range" min="0" max="1.5" step="0.05" value="${bl.volume ?? 1}" data-campo-b="volume"> <b>${Math.round((bl.volume ?? 1) * 100)}%</b></label>
+        <div class="row"><button class="small" data-volb="-0.1">🔉 Abbassa</button><button class="small" data-volb="0.1">🔊 Alza</button></div>
         ${prog.stile ? `<label class="st-slider">Base DJ AI <input type="range" min="0" max="1.2" step="0.05" value="${bl.vol_base ?? 0.9}" data-campo-b="vol_base"></label>
           <div class="chips">${BASI.map(([v, l]) => `<button class="chip ${bl.base === v ? 'on' : ''}" data-base="${v}">${l}</button>`).join('')}</div>` : ''}`)
       + sez('Sezione', `<div class="row">
@@ -774,11 +823,12 @@ export async function apriStudio(ctx, prog) {
       + sez('Spostalo in un\'altra sezione', `<div class="chips">${prog.blocchi.map((x) => `<button class="chip ${x === b ? 'on' : ''}" data-in-sezione="${esc(x.id)}">${esc(x.nome)}</button>`).join('')}</div>`);
   }
   function volumeHtml(p) {
-    return sez('Volume', `<label class="st-slider"><input type="range" min="0" max="1.5" step="0.05" value="${p.volume ?? 1}" data-campo-p="volume"> <b>${Math.round((p.volume ?? 1) * 100)}%</b></label>`)
+    return sez('Volume', `<label class="st-slider"><input type="range" min="0" max="1.5" step="0.05" value="${p.volume ?? 1}" data-campo-p="volume"> <b>${Math.round((p.volume ?? 1) * 100)}%</b></label>
+        <div class="row"><button class="small" data-vol="-0.1">🔉 Abbassa</button><button class="small" data-vol="0.1">🔊 Alza</button></div>`)
       + sez('Pezzo', `<div class="row"><button class="small" data-clip-az="ascolta">▶ Ascolta da solo</button>
         <button class="small" data-clip-az="muto">${p.muto ? '🔈 Riaccendi' : '🔇 Spegni'}</button>
-        <button class="small" data-clip-az="tutte">Metti in tutte le sezioni</button>
-        <button class="small danger-t" data-clip-az="togli">Togli dal mix</button></div>`);
+        ${ambito === 'qui' ? '<button class="small" data-clip-az="tutte">Metti in tutte le sezioni</button>' : '<button class="small" data-clip-az="metti">Metti dove manca</button>'}
+        <button class="small danger-t" data-clip-az="togli">${ambito === 'qui' ? 'Togli dal mix' : 'Togli da queste sezioni'}</button></div>`);
   }
 
   // ---------------- note cantate e colpi (chiesti al PC)
@@ -828,16 +878,17 @@ export async function apriStudio(ctx, prog) {
   }
 
   // ---------------- modifiche a parole, note, colpi
-  const conClip = (fn, msg) => cambia((pr) => { for (const b of pr.blocchi) { const x = b.parti.find((y) => y.id === sel.id); if (x) fn(x, b); } }, msg);
+  const conUno = (fn, msg) => cambia((pr) => { for (const b of pr.blocchi) { const x = b.parti.find((y) => y.id === sel.id); if (x) fn(x, b); } }, msg);
+  const conClip = (fn, msg) => { const n = bersagli().length; cambia((pr) => { for (const [x, b] of bersagli(pr)) fn(x, b); }, msg || (n > 1 ? `Fatto su ${n} pezzi` : '')); };
   function azioneParole(az) {
     const [, p] = clipDi(sel.id);
     const ws = paroleDel(p).filter((w) => selW.has(w.i));
     if (az === 'nessuna') { selW.clear(); disegnaIspettore(); return; }
     if (az === 'ascolta') { if (ws.length) suonaRegione(p.brano, 'vocals', ws[0].da, ws.at(-1).a); return; }
     if (!ws.length) return;
-    if (az === 'solo') { conClip((x) => { x.pezzo = { da: ws[0].da, a: ws.at(-1).a }; }, 'Il pezzo ora sono solo queste parole'); selW.clear(); return; }
+    if (az === 'solo') { conUno((x) => { x.pezzo = { da: ws[0].da, a: ws.at(-1).a }; }, 'Il pezzo ora sono solo queste parole'); selW.clear(); return; }
     const [tipo, val] = az.split('|');
-    conClip((x) => {
+    conUno((x) => {
       x.parole = x.parole || [];
       for (const w of ws) {
         let m = x.parole.find((y) => y.i === w.i);
@@ -860,7 +911,7 @@ export async function apriStudio(ctx, prog) {
     const scelte = note.filter((n) => selN.has(n.da.toFixed(3)));
     const [, p] = clipDi(sel.id);
     if (az === 'ascolta') { if (scelte.length) suonaRegione(p.brano, 'vocals', scelte[0].da, scelte.at(-1).a); return; }
-    conClip((x) => {
+    conUno((x) => {
       x.note = x.note || [];
       for (const n of scelte) {
         let m = x.note.find((y) => y.da.toFixed(3) === n.da.toFixed(3));
@@ -882,7 +933,7 @@ export async function apriStudio(ctx, prog) {
     const scelti = colpi.filter((c) => selC.has(c.da.toFixed(3)));
     const [, p] = clipDi(sel.id);
     if (az === 'ascolta') { if (scelti.length) suonaRegione(p.brano, p.parte, scelti[0].da, scelti.at(-1).a); return; }
-    conClip((x) => {
+    conUno((x) => {
       x.colpi = x.colpi || [];
       for (const c of scelti) {
         let m = x.colpi.find((y) => y.da.toFixed(3) === c.da.toFixed(3));
@@ -923,6 +974,8 @@ export async function apriStudio(ctx, prog) {
       if (sch) { scheda[tipoSel()] = sch.dataset.scheda; disegnaIspettore(); document.getElementById('s2-cont').scrollTop = 0; return; }
       const az = t.closest('[data-azione]')?.dataset.azione;
       if (az) { azione(az); return; }
+      if (t.closest('[data-ambito]')) { ambito = t.closest('[data-ambito]').dataset.ambito; ridisegna(); return; }
+      if (t.closest('[data-ambito-sez]')) { const id = t.closest('[data-ambito-sez]').dataset.ambitoSez; sezScelte.has(id) ? sezScelte.delete(id) : sezScelte.add(id); ridisegna(); return; }
       const vb = t.closest('[data-vai-blocco]');
       if (vb) { sel = { tipo: 'blocco', id: vb.dataset.vaiBlocco }; ridisegna(); scorriA(vb.dataset.vaiBlocco); return; }
       if (t.closest('[data-parola]')) { const i = +t.closest('[data-parola]').dataset.parola; selW.has(i) ? selW.delete(i) : selW.add(i); disegnaIspettore(); return; }
@@ -934,10 +987,11 @@ export async function apriStudio(ctx, prog) {
       // sezione
       if (sel?.tipo === 'blocco') {
         const b = blocco(sel.id);
-        const conB = (fn, msg) => cambia((pr) => fn(pr.blocchi.find((x) => x.id === b.id), pr), msg);
+        const conB = (fn, msg) => { const ids = bloccoIds(); cambia((pr) => pr.blocchi.filter((x) => ids.includes(x.id)).forEach((x) => fn(x, pr)), msg || (ids.length > 1 ? `Fatto su ${ids.length} sezioni` : '')); };
+        if (t.closest('[data-volb]')) { const d = +t.closest('[data-volb]').dataset.volb; conB((x) => { x.volume = Math.max(0, Math.min(1.5, Math.round(((x.volume ?? 1) + d) * 100) / 100)); }); return; }
         if (t.closest('[data-batt]')) { const d = +t.closest('[data-batt]').dataset.batt; conB((x) => { x.battute = Math.max(1, Math.min(128, x.battute + d)); }); return; }
         if (t.closest('[data-base]')) { conB((x) => { x.base = t.closest('[data-base]').dataset.base; }); return; }
-        if (t.closest('[data-eff-sez]')) { const nuovi = EF.evento((b.effetti || []).filter((e) => e.tipo !== 'dissolvenza'), t, 'click'); if (nuovi) { const f = (b.effetti || []).filter((e) => e.tipo === 'dissolvenza'); conB((x) => { x.effetti = [...nuovi, ...f]; }); } return; }
+        if (t.closest('[data-eff-sez]')) { const vec = (b.effetti || []).filter((e) => e.tipo !== 'dissolvenza'); const nuovi = EF.evento(vec, t, 'click'); if (nuovi) conB((x) => { x.effetti = deltaEff(vec, nuovi, x.effetti); }); return; }
         if (t.closest('[data-suono]')) { const [tipo, dove] = t.closest('[data-suono]').dataset.suono.split('|'); conB((x) => { x.suoni = (x.suoni || []).filter((s) => s.tipo !== tipo); if (dove !== 'no') x.suoni.push({ tipo, dove, volume: 0.6 }); }); return; }
         if (t.closest('[data-fade]')) { const [k, v] = t.closest('[data-fade]').dataset.fade.split('|'); conB((x) => { x.effetti = x.effetti || []; let f = x.effetti.find((e) => e.tipo === 'dissolvenza'); if (!f) { f = { tipo: 'dissolvenza' }; x.effetti.push(f); } f[k] = +v; if (!f.entrata_battute && !f.uscita_battute) x.effetti = x.effetti.filter((e) => e !== f); }); return; }
         if (t.closest('[data-trans]')) { conB((x) => { x.transizione = t.closest('[data-trans]').dataset.trans; }); return; }
@@ -981,7 +1035,8 @@ export async function apriStudio(ctx, prog) {
           conClip((x) => { x.pezzo = { da: d.righe[a0].da, a: d.righe[a1].a }; }, 'Frasi scelte ✓');
           return;
         }
-        if (t.closest('[data-eff-clip]')) { const tono = (p.effetti || []).filter((e) => e.tipo === 'tono'); const nuovi = EF.evento((p.effetti || []).filter((e) => e.tipo !== 'tono'), t, 'click'); if (nuovi) conClip((x) => { x.effetti = [...nuovi, ...tono]; }); return; }
+        if (t.closest('[data-eff-clip]')) { const vec = (p.effetti || []).filter((e) => e.tipo !== 'tono'); const nuovi = EF.evento(vec, t, 'click'); if (nuovi) conClip((x) => { x.effetti = deltaEff(vec, nuovi, x.effetti); }); return; }
+        if (t.closest('[data-vol]')) { const d = +t.closest('[data-vol]').dataset.vol; conClip((x) => { x.volume = Math.max(0, Math.min(1.5, Math.round(((x.volume ?? 1) + d) * 100) / 100)); }); return; }
         const ps = t.closest('[data-pos]');
         if (ps) { const [k, d] = ps.dataset.pos.split('|'); conClip((x, bb) => { const lim = k === 'entra' ? [0, bb.battute - 1] : [-8, 8]; x[k] = Math.max(lim[0], Math.min(lim[1], (x[k] || 0) + +d)); if (!x[k]) delete x[k]; }); return; }
         if (t.closest('[data-per]')) { const v = +t.closest('[data-per]').dataset.per; conClip((x) => { if (v) x.per = v; else delete x.per; }); return; }
@@ -989,22 +1044,24 @@ export async function apriStudio(ctx, prog) {
         if (t.closest('[data-in-sezione]')) { const dest = t.closest('[data-in-sezione]').dataset.inSezione; if (dest !== b.id) cambia((pr) => { let m; pr.blocchi.forEach((x) => { const i = x.parti.findIndex((y) => y.id === p.id); if (i >= 0) m = x.parti.splice(i, 1)[0]; }); pr.blocchi.find((x) => x.id === dest).parti.push(m); }, 'Spostato'); return; }
         const ca = t.closest('[data-clip-az]')?.dataset.clipAz;
         if (ca === 'ascolta') suona({ soloBlocco: b, soloParte: p });
-        if (ca === 'muto') conClip((x) => { x.muto = !x.muto; });
+        if (ca === 'muto') { const v = !p.muto; conClip((x) => { x.muto = v; if (!v) delete x.muto; }, v ? 'Spento' : 'Riacceso'); }
+        if (ca === 'metti') { const ids = bloccoIds(); cambia((pr) => pr.blocchi.forEach((x) => { if (ids.includes(x.id) && !x.parti.some((y) => y.brano === p.brano && y.parte === p.parte)) x.parti.push({ ...JSON.parse(JSON.stringify(p)), id: uid() }); }), 'Messo nelle sezioni scelte'); }
         if (ca === 'tutte') cambia((pr) => pr.blocchi.forEach((x) => { if (x.id !== b.id && !x.parti.some((y) => y.brano === p.brano && y.parte === p.parte)) x.parti.push({ ...JSON.parse(JSON.stringify(p)), id: uid() }); }), 'Messo in tutte le sezioni');
-        if (ca === 'togli') { sel = null; cambia((pr) => pr.blocchi.forEach((x) => { x.parti = x.parti.filter((y) => y.id !== p.id); }), 'Pezzo tolto (↶ per annullare)'); }
+        if (ca === 'togli') { const via = new Set(bersagli().map(([x]) => x.id)); sel = null; ambito = 'qui'; cambia((pr) => pr.blocchi.forEach((x) => { x.parti = x.parti.filter((y) => !via.has(y.id)); }), via.size > 1 ? `Tolto da ${via.size} sezioni (↶ per annullare)` : 'Pezzo tolto (↶ per annullare)'); }
       }
     });
     isp.addEventListener('change', (ev) => {
       const t = ev.target;
       if (sel?.tipo === 'blocco') {
-        if (t.dataset.campoB) cambia((pr) => { pr.blocchi.find((x) => x.id === sel.id)[t.dataset.campoB] = +t.value; });
-        if (t.dataset.suonoVol) cambia((pr) => { const s = (pr.blocchi.find((x) => x.id === sel.id).suoni || []).find((x) => x.tipo === t.dataset.suonoVol); if (s) s.volume = +t.value; });
-        if (t.closest('[data-eff-sez]')) { const b = blocco(sel.id); const nuovi = EF.evento((b.effetti || []).filter((e) => e.tipo !== 'dissolvenza'), t, 'change'); if (nuovi) { const f = (b.effetti || []).filter((e) => e.tipo === 'dissolvenza'); cambia((pr) => { pr.blocchi.find((x) => x.id === sel.id).effetti = [...nuovi, ...f]; }); } }
+        const ids = bloccoIds(); const tutti = (pr) => pr.blocchi.filter((x) => ids.includes(x.id));
+        if (t.dataset.campoB) cambia((pr) => tutti(pr).forEach((x) => { x[t.dataset.campoB] = +t.value; }));
+        if (t.dataset.suonoVol) cambia((pr) => tutti(pr).forEach((x) => { const s = (x.suoni || []).find((y) => y.tipo === t.dataset.suonoVol); if (s) s.volume = +t.value; }));
+        if (t.closest('[data-eff-sez]')) { const b = blocco(sel.id); const vec = (b.effetti || []).filter((e) => e.tipo !== 'dissolvenza'); const nuovi = EF.evento(vec, t, 'change'); if (nuovi) cambia((pr) => tutti(pr).forEach((x) => { x.effetti = deltaEff(vec, nuovi, x.effetti); })); }
       }
       if (sel?.tipo === 'clip') {
         if (t.dataset.campoP === 'ripeti') conClip((x) => { x.ripeti = t.checked; });
         else if (t.dataset.campoP) conClip((x) => { x[t.dataset.campoP] = +t.value; if (t.dataset.campoP === 'pan' && !x.pan) delete x.pan; });
-        if (t.closest('[data-eff-clip]')) { const [, p] = clipDi(sel.id); const tono = (p.effetti || []).filter((e) => e.tipo === 'tono'); const nuovi = EF.evento((p.effetti || []).filter((e) => e.tipo !== 'tono'), t, 'change'); if (nuovi) conClip((x) => { x.effetti = [...nuovi, ...tono]; }); }
+        if (t.closest('[data-eff-clip]')) { const [, p] = clipDi(sel.id); const vec = (p.effetti || []).filter((e) => e.tipo !== 'tono'); const nuovi = EF.evento(vec, t, 'change'); if (nuovi) conClip((x) => { x.effetti = deltaEff(vec, nuovi, x.effetti); }); }
       }
     });
     isp.addEventListener('toggle', (ev) => { const d = ev.target; if (d instanceof HTMLDetailsElement && d.dataset.gruppo) { const k = (d.closest('[data-eff-sez]') ? 'b' : 'p') + d.dataset.gruppo; d.open ? aperti.add(k) : aperti.delete(k); } }, true);
@@ -1027,7 +1084,7 @@ export async function apriStudio(ctx, prog) {
     man.addEventListener('pointerdown', (ev) => {
       man.setPointerCapture(ev.pointerId);
       const y0 = ev.clientY, h0 = altezza;
-      const muovi = (e) => { altezza = Math.max(150, Math.min(innerHeight - 160, h0 - (e.clientY - y0))); isp.style.height = altezza + 'px'; };
+      const muovi = (e) => { altezza = Math.max(150, Math.min(innerHeight - 160, h0 - (e.clientY - y0))); isp.style.height = altezza + 'px'; document.body.style.setProperty('--isp-h', altezza + 'px'); };
       const su = () => { man.removeEventListener('pointermove', muovi); localStorage.setItem('sp_s2_h', altezza); };
       man.addEventListener('pointermove', muovi);
       man.addEventListener('pointerup', su, { once: true });
@@ -1047,7 +1104,7 @@ export async function apriStudio(ctx, prog) {
     if (az === 'annulla') annulla();
     if (az === 'rifai') rifai();
     if (az === 'claude') chiediClaude();
-    if (az === 'desel') { sel = null; selW.clear(); selC.clear(); selN.clear(); ridisegna(); }
+    if (az === 'desel') { sel = null; ambito = 'qui'; sezScelte.clear(); selW.clear(); selC.clear(); selN.clear(); ridisegna(); }
     if (az === 'nuovo-blocco') { const nb = { id: uid(), nome: `Sezione ${prog.blocchi.length + 1}`, battute: 8, base: 'pieno', vol_base: 0.9, effetti: [], parti: [] }; cambia((pr) => pr.blocchi.push(nb), 'Sezione aggiunta'); sel = { tipo: 'blocco', id: nb.id }; ridisegna(); scorriA(nb.id); }
   }
 
@@ -1072,6 +1129,8 @@ export async function apriStudio(ctx, prog) {
         sc.setPointerCapture(ev.pointerId);
         return;
       }
+      const etic = ev.target.closest('[data-etic]');
+      if (etic) { p = { el: etic, tipo: 'etic', id: etic.dataset.etic, x: ev.clientX, y: ev.clientY, stato: 'attesa' }; return; }
       const clip = ev.target.closest('.s2-clip:not(.base)'), sezE = ev.target.closest('.s2-sez'), cella = ev.target.closest('.s2-cella'), base = ev.target.closest('.s2-clip.base');
       const el = clip || sezE || base || cella; if (!el) return;
       p = { el, tipo: clip ? 'clip' : (sezE || base) ? 'blocco' : 'cella', id: clip ? clip.dataset.clip : (sezE || base) ? (sezE || base).dataset.blocco : cella.dataset.cella, corsia: cella?.dataset.corsia, x: ev.clientX, y: ev.clientY, stato: 'attesa' };
@@ -1134,6 +1193,23 @@ export async function apriStudio(ctx, prog) {
       }
       if (q.stato !== 'attesa') return;
       // tocco: seleziona subito (niente attese)
+      if (q.tipo === 'etic') {   // nome della traccia: tutta la traccia in tutta la canzone
+        const [b0, x0] = prog.blocchi.flatMap((b) => b.parti.filter((y) => y.brano + '|' + y.parte === q.id).map((y) => [b, y]))[0] || [];
+        if (!x0) { toast('Questa traccia è ancora vuota'); return; }
+        sel = { tipo: 'clip', id: x0.id }; ambito = 'tutto'; sezScelte.clear();
+        selW.clear(); selC.clear(); selN.clear();
+        if (['parole', 'note', 'colpi'].includes(scheda[x0.parte === 'vocals' ? 'voce' : 'strumento'])) scheda[x0.parte === 'vocals' ? 'voce' : 'strumento'] = 'effetti';
+        ridisegna(); toast('Tutta la traccia selezionata', 1200); return;
+      }
+      // con "Alcune sezioni": toccare una sezione (o un pezzo della stessa traccia) la aggiunge o la toglie
+      if (ambito === 'alcune' && sel && sel.tipo !== 'cella') {
+        let id = null;
+        if (q.tipo === 'blocco') id = q.id;
+        if (q.tipo === 'clip' && sel.tipo === 'clip') { const [bq, xq] = clipDi(q.id), [, x0] = clipDi(sel.id); if (xq && x0 && xq.brano === x0.brano && xq.parte === x0.parte) id = bq.id; }
+        if (id && id !== bloccoSel()) { sezScelte.has(id) ? sezScelte.delete(id) : sezScelte.add(id); ridisegna(); return; }
+        if (id === bloccoSel()) return;
+      }
+      ambito = 'qui'; sezScelte.clear();
       if (q.tipo === 'clip') sel = { tipo: 'clip', id: q.id };
       else if (q.tipo === 'blocco') sel = { tipo: 'blocco', id: q.id };
       else sel = { tipo: 'cella', id: q.id, corsia: q.corsia };

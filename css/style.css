@@ -581,7 +581,7 @@ body.s2-attivo { overflow: hidden; position: fixed; inset: 0; -webkit-user-selec
 body.s2-attivo input, body.s2-attivo textarea { -webkit-user-select: text; user-select: text; }
 body.s2-attivo .top { display: none; }
 body.s2-attivo main { padding: 0; max-width: none; }
-body.s2-attivo #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 62px); }
+body.s2-attivo #toast { top: auto; bottom: calc(var(--isp-h, 300px) + 10px); font-size: .9rem; padding: 8px 16px; }
 .s2 { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
 .s2 button { touch-action: manipulation; }
 .s2-top { flex: none; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 12px 8px; }
@@ -680,3 +680,19 @@ body.s2-attivo #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 62px)
 .s2-sez, .s2-clip { overflow: clip; }
 .s2-sez .nome { position: sticky; left: 104px; }
 .s2-clip > span, .s2-clip > small { position: sticky; left: 104px; align-self: flex-start; max-width: 100%; }
+/* "Applica a": una sezione, alcune, tutta la canzone */
+.s2-amb { flex: none; padding: 0 12px; }
+.s2-amb:empty { display: none; }
+.s2-amb .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 6px; gap: 6px; }
+.s2-amb .chips::-webkit-scrollbar { display: none; }
+.s2-amb .chip { flex: none; min-height: 34px; padding: 4px 12px; font-size: .85rem; }
+.s2-amb-scelta .chip.on { background: #f0a24a; color: #2a1a05; }
+.s2-amb-sez .chip.on { background: #ffe2bf; color: #2a1a05; }
+.s2-amb-sez .chip:disabled { opacity: 1; }
+.s2-amb-info { margin: 0 0 6px; font-size: .8rem; color: var(--muted); }
+.s2-amb-info .link { font-size: .8rem; padding: 0; min-height: 0; }
+.s2-sez.scelta { border-color: #f0a24a; background: #fff1de; }
+@media (prefers-color-scheme: dark) { .s2-sez.scelta { background: #4a3215; } .s2-amb-sez .chip.on { background: #6b4a1f; color: #fff; } }
+.s2-clip.bersaglio { box-shadow: 0 0 0 3px #f0a24a; }
+.s2-etic[data-etic] { cursor: pointer; }
+.s2-etic[data-etic]:active { background: var(--surface-2); }
