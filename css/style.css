@@ -769,3 +769,10 @@ body.s3-attivo #toast { top: auto; bottom: calc(env(safe-area-inset-bottom) + 92
 .nm-num.on { background: var(--accent, #14a38b); color: #fff; opacity: 1; }
 li.nm-scelto { outline: 2px solid var(--accent, #14a38b); outline-offset: -2px; border-radius: 14px; }
 #nm-q { margin-top: 6px; }
+/* titolo con tasto 🔎 per cercare una canzone */
+.testa-cerca { display: flex; align-items: center; gap: 8px; }
+.testa-cerca h2 { flex: 1; margin: 0; }
+.ic-cerca { flex: none; width: 44px; height: 44px; border-radius: 50%; padding: 0; font-size: 1.15rem; }
+.campo-cerca { margin-top: 10px; width: 100%; }
+/* righello dello Studio in basso: più spazio */
+.s3-area { min-height: 220px; }

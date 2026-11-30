@@ -1,15 +1,15 @@
-import * as auth from './auth.js?v=33';
-import * as api from './api.js?v=33';
-import * as folders from './folders.js?v=33';
-import * as lib from './library.js?v=33';
-import * as crit from './criteria.js?v=33';
-import * as catalog from './catalog.js?v=33';
-import * as tags from './tags.js?v=33';
-import { ICONS } from './icons.js?v=33';
-import * as dj from './dj.js?v=33';
-import * as spesa from './spesa.js?v=33';
-import * as studio from './studio.js?v=33';
-import { elencoBrani } from './brani.js?v=33';
+import * as auth from './auth.js?v=34';
+import * as api from './api.js?v=34';
+import * as folders from './folders.js?v=34';
+import * as lib from './library.js?v=34';
+import * as crit from './criteria.js?v=34';
+import * as catalog from './catalog.js?v=34';
+import * as tags from './tags.js?v=34';
+import { ICONS } from './icons.js?v=34';
+import * as dj from './dj.js?v=34';
+import * as spesa from './spesa.js?v=34';
+import * as studio from './studio.js?v=34';
+import { elencoBrani } from './brani.js?v=34';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1425,6 +1425,19 @@ async function nuovoMix() {
   });
 }
 
+// Tasto 🔎 accanto al titolo: apre un campo per cercare una canzone o un artista.
+const testaCerca = (titolo, id) => `<div class="testa-cerca"><h2>${titolo}</h2><button class="ic-cerca" data-cerca="${id}" aria-label="Cerca una canzone">🔎</button></div>
+  <input id="${id}" class="campo-cerca" type="search" placeholder="Cerca una canzone o un artista…" autocomplete="off" hidden>`;
+const normCerca = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function attivaCerca(root, id, su) {
+  const q = root.querySelector('#' + id);
+  root.querySelector(`[data-cerca="${id}"]`).addEventListener('click', () => {
+    q.hidden = !q.hidden;
+    if (q.hidden) { q.value = ''; su(''); } else q.focus();
+  });
+  q.addEventListener('input', () => su(normCerca(q.value.trim()), q.value.trim()));
+}
+
 // ---------- Lista della spesa ----------
 async function showSpesa() {
   btnLogout.hidden = false;
@@ -1432,7 +1445,7 @@ async function showSpesa() {
   app.innerHTML = `<div id="spesa-root">
     <button class="link back" onclick="history.length > 1 ? history.back() : (location.hash='#/remix')">← Indietro</button>
     <section class="card">
-      <h2>🛒 Lista della spesa</h2>
+      ${testaCerca('🛒 Lista della spesa', 'spesa-q')}
       <p class="muted small-text">I brani che ascolti di più, divisi tra <b>album da cercare come CD usato</b> (conviene quando ti piacciono più brani dello stesso album) e <b>brani da comprare in digitale</b> (singoli e uscite recenti). In ordine di importanza: prima quello che ascolti di più e costa meno.</p>
     </section>
     <div id="spesa-body"><p class="muted center">Guardo cosa ascolti…</p></div></div>`;
@@ -1485,15 +1498,31 @@ async function showSpesa() {
   };
 
   const euro = (n) => n.toFixed(2).replace('.', ',') + ' €';
-  let mostra = 30;
+  let mostra = 30, cerca = '', cercaT = '';
+  const chi = (t) => normCerca(`${t?.name} ${(t?.artists || []).map((a) => a.name).join(' ')} ${t?.album?.name || ''}`);
+  const trova = (v) => !cerca || normCerca(`${v.titolo} ${v.artisti}`).includes(cerca) || v.brani.some((r) => chi(r.t).includes(cerca));
   const render = () => {
-    const { voci, giaInLibreria, nonInVendita } = spesa.prepara(righe(), { brani: dj.cached.brani(), esito: (u) => catalog.resultOf(u) });
+    const tutto = spesa.prepara(righe(), { brani: dj.cached.brani(), esito: (u) => catalog.resultOf(u) });
+    const { giaInLibreria } = tutto;
+    const voci = tutto.voci.filter(trova), nonInVendita = tutto.nonInVendita.filter((r) => !cerca || chi(r.t).includes(cerca));
+    const inLib = cerca ? giaInLibreria.filter((r) => chi(r.t).includes(cerca)) : [];
     const daPrendere = voci.filter((v) => !v.preso);
     const cd = daPrendere.filter((v) => v.come === 'cd'), dig = daPrendere.filter((v) => v.come === 'digitale');
     const tot = daPrendere.reduce((s, v) => s + v.costo, 0);
     const braniTot = daPrendere.reduce((s, v) => s + v.brani.length, 0);
     const budget = [25, 50, 100, 200].filter((e) => e < tot).map((e) => ({ e, ...spesa.conBudget(voci, e) })).filter((x) => x.brani);
     if (tot > 0) budget.push({ e: 'Tutto', brani: braniTot, voci: daPrendere.length, spesa: tot });
+    if (cerca) {
+      body.innerHTML = `<section class="card"><h3>Risultati per “${esc(cercaT)}”</h3>
+        ${voci.length ? `<ul class="list spesa">${voci.map((v) => voce(v)).join('')}</ul>` : ''}
+        ${inLib.length ? `<p class="muted small-text">✓ Già nella libreria del PC: ${esc(inLib.map((r) => r.t.name).join(', '))}</p>` : ''}
+        ${nonInVendita.length ? `<h4>Non in vendita</h4><ul class="list plain">${nonInVendita.map(nonVende).join('')}</ul>` : ''}
+        ${!voci.length && !inLib.length && !nonInVendita.length ? '<p class="muted">Nessuna canzone trovata tra quelle che ascolti. Prova con un\'altra parola o accendi altre fonti qui sotto.</p>' : ''}
+      </section>
+      <section class="card"><h3>Da dove prendo i brani</h3>
+        <div class="chips" id="spesa-gruppi">${groups.map((g, i) => `<button class="chip ${g.on ? 'on' : ''}" data-g="${i}">${esc(g.label)}</button>`).join('')}</div></section>`;
+      return;
+    }
     body.innerHTML = `
       <section class="card">
         <h3>Da dove prendo i brani</h3>
@@ -1517,10 +1546,11 @@ async function showSpesa() {
         <ul class="list spesa">${voci.filter((v) => v.preso).map((v) => voce(v)).join('')}</ul></details></section>` : ''}
       ${nonInVendita.length ? `<section class="card"><details><summary>Non in vendita (${nonInVendita.length})</summary>
         <p class="muted small-text">Il controllo del catalogo non li ha trovati in vendita (per esempio mixtape usciti solo online). Prova a cercarli su Bandcamp o tra i download gratuiti degli artisti.</p>
-        <ul class="list plain">${nonInVendita.map((r) => `<li><span class="txt"><span class="name">${esc(r.t.name)}</span><span class="muted small-text">${esc((r.t.artists || []).map((a) => a.name).join(', '))}</span></span>
-          <a class="chip" href="${spesa.link.bandcamp((r.t.artists?.[0]?.name || '') + ' ' + r.t.name)}" target="_blank" rel="noopener">Bandcamp ↗</a></li>`).join('')}</ul></details></section>` : ''}
+        <ul class="list plain">${nonInVendita.map(nonVende).join('')}</ul></details></section>` : ''}
       <section class="card"><p class="muted small-text">Quando hai i file, mettili nella cartella <b>“Brani per il DJ AI”</b> sul desktop del PC: il PC li aggiunge da solo alla libreria e li prepara per i remix.</p></section>`;
   };
+  const nonVende = (r) => `<li><span class="txt"><span class="name">${esc(r.t.name)}</span><span class="muted small-text">${esc((r.t.artists || []).map((a) => a.name).join(', '))}</span></span>
+          <a class="chip" href="${spesa.link.bandcamp((r.t.artists?.[0]?.name || '') + ' ' + r.t.name)}" target="_blank" rel="noopener">Bandcamp ↗</a></li>`;
   const voce = (v) => {
     const brani = v.brani.map((r) => r.t.name);
     const sotto = v.come === 'cd'
@@ -1549,6 +1579,7 @@ async function showSpesa() {
     const cb = ev.target.closest('[data-preso]');
     if (cb) { spesa.segna(cb.dataset.preso, cb.checked); render(); toast(cb.checked ? 'Segnato come preso ✓' : 'Tolto dai presi'); }
   });
+  attivaCerca(document.getElementById('spesa-root'), 'spesa-q', (t, raw) => { cerca = t; cercaT = raw || ''; render(); });
   render();
 }
 
@@ -1594,8 +1625,8 @@ async function showCatalog() {
   const here = location.hash;
   app.innerHTML = `
     <button class="link back" onclick="location.hash=''">← Home</button>
-    <section class="card">
-      <h2>🎛️ Catalogo per remix</h2>
+    <section class="card" id="cat-testa">
+      ${testaCerca('🎛️ Catalogo per remix', 'cat-q')}
       <p class="muted small-text">Controllo quali dei brani che ascolti di più si possono <b>comprare e scaricare</b> su iTunes Italia, per creare la tua libreria personale da remixare. A iTunes mando solo artista e titolo.</p>
     </section>
     <div id="cat-body"><p class="muted center">Guardo cosa hai ascoltato ultimamente…</p></div>`;
@@ -1628,6 +1659,7 @@ async function showCatalog() {
     return [...rows.values()];
   };
 
+  let cerca = '', cercaT = '';
   const render = () => {
     const rows = selection();
     const todo = rows.filter((r) => !catalog.isChecked(r.t.uri));
@@ -1645,7 +1677,13 @@ async function showCatalog() {
         ${res?.url ? `<a class="chip" href="${esc(res.url)}" target="_blank" rel="noopener">iTunes ↗</a>` : ''}</li>`;
     };
 
+    const chi = (r) => normCerca(`${r.t.name} ${(r.t.artists || []).map((a) => a.name).join(' ')} ${r.t.album?.name || ''}`);
+    const trovate = cerca ? rows.filter((r) => chi(r).includes(cerca)) : [];
+    const stato = (r) => { const res = catalog.resultOf(r.t.uri); return !catalog.isChecked(r.t.uri) ? '⏳ da controllare' : res?.found ? '✓ in vendita' : '✗ non trovato'; };
     body.innerHTML = `
+      ${cerca ? `<section class="card"><h3>Risultati per “${esc(cercaT)}”</h3>
+        ${trovate.length ? `<ul class="list plain">${trovate.slice(0, 60).map((r) => line(r).replace('<span class="muted small-text">', `<span class="muted small-text"><b>${stato(r)}</b> · `)).join('')}</ul>` : '<p class="muted">Nessuna canzone trovata tra quelle scelte qui sotto.</p>'}
+      </section>` : ''}
       <section class="card">
         <h3>Da dove prendo i brani</h3>
         <p class="muted small-text">Ho messo in ordine le cartelle e le playlist da quelle che hai ascoltato di più ultimamente.</p>
@@ -1723,6 +1761,7 @@ async function showCatalog() {
     if (location.hash === '#/catalogo') { job.redraw(); toast(job.stop ? 'Ricerca fermata: riprendi quando vuoi' : 'Ricerca finita ✓'); }
   };
 
+  attivaCerca(document.getElementById('cat-testa'), 'cat-q', (t, raw) => { cerca = t; cercaT = raw || ''; render(); });
   if (catalogRun) catalogRun.redraw = render; // ricerca partita prima: questa pagina mostra il suo avanzamento
   render();
 }

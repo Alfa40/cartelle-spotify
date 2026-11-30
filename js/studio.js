@@ -1,10 +1,10 @@
-// Studio: tutta la canzone come onda divisa in sezioni, con le onde colorate delle parti sotto;
+// Studio: tutta la canzone come un mare a strati (ogni parte uno strato colorato), righello in basso;
 // gesti per accendere/spegnere, scegliere tratti, volume, velocità, ripetere e lavorare su ogni parola o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=33';
-import * as ST from './stira.js?v=33';
-import { elencoBrani } from './brani.js?v=33';
+import * as EF from './effetti.js?v=34';
+import * as ST from './stira.js?v=34';
+import { elencoBrani } from './brani.js?v=34';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -58,8 +58,8 @@ export const progettoVuoto = () => ({
 });
 
 // ---------------------------------------------------------------- Studio
-// Tutta la canzone in una schermata: in alto il righello (sezioni e battute), sotto l'onda del mix e le onde
-// colorate delle parti. Gesti (uguali dappertutto):
+// Tutta la canzone in una schermata: il mare (ogni parte è uno strato, la cresta è il mix) e in basso il righello
+// con sezioni e battute. Gesti (uguali dappertutto):
 //   tocco = accendi/spegni · trascina di lato = scegli un tratto (con lente) · trascina su/giù = volume
 //   due dita = più lento / più veloce · doppio tocco = ripeti il tratto · tieni premuto = dettaglio (parole, colpi)
 // In basso la barra di icone grandi apre un comando alla volta.
@@ -205,7 +205,7 @@ export async function apriStudio(ctx, prog) {
     const qui = () => Promise.resolve(op === 'trasponi' ? ST.trasponi(canali, sr, x, ms) : ST.stira(canali, sr, x, ms));
     if (lavoratore === null) {
       try {
-        lavoratore = new Worker(new URL('./stira.js?v=33', import.meta.url), { type: 'module' });
+        lavoratore = new Worker(new URL('./stira.js?v=34', import.meta.url), { type: 'module' });
         lavoratore.onmessage = (ev) => { const a = attesi.get(ev.data.id); attesi.delete(ev.data.id); if (a) { if (ev.data.errore) a[1](new Error(ev.data.errore)); else a[0](ev.data.canali); } };
         lavoratore.onerror = () => { lavoratore = false; attesi.forEach(([, no]) => no(new Error('worker'))); attesi.clear(); };
       } catch { lavoratore = false; }
@@ -788,10 +788,16 @@ export async function apriStudio(ctx, prog) {
     const k = `${p.brano}|${p.parte}|${f.da.toFixed(2)}|${f.a.toFixed(2)}`;
     if (picchi.has(k)) return picchi.get(k);
     picchi.set(k, null);
+    // l'onda già vista resta sul telefono: così il mare si vede anche col PC spento
+    try {
+      const s = localStorage.getItem('sp_s3_onda_' + k);
+      if (s) { const b = atob(s), out = new Float32Array(b.length); for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i) / 255; const v = { f, out }; picchi.set(k, v); return v; }
+    } catch { /* niente copia */ }
     if (online || buffer.has(k)) carica(p.brano, p.parte, f).then((buf) => {
       const d = buf.getChannelData(0), passo = Math.max(1, Math.round(buf.sampleRate / 50));
       const out = new Float32Array(Math.ceil(d.length / passo));
       for (let i = 0; i < out.length; i++) { let m = 0; const fine = Math.min(d.length, (i + 1) * passo); for (let j = i * passo; j < fine; j += 4) { const x = Math.abs(d[j]); if (x > m) m = x; } out[i] = m; }
+      try { let b = ''; for (let i = 0; i < out.length; i++) b += String.fromCharCode(Math.min(255, Math.round(out[i] * 255))); localStorage.setItem('sp_s3_onda_' + k, btoa(b)); } catch { /* telefono pieno: pazienza */ }
       picchi.set(k, { f, out });
       disegnaPresto();
     }).catch(() => {});
@@ -949,32 +955,33 @@ export async function apriStudio(ctx, prog) {
       + '<span id="st-tempo" class="s3-tempo">' + mmss(testina * tempo().bat) + '</span>';
   }
 
+  // Il mix è un mare: ogni parte è uno strato d'acqua colorato (basso in fondo, voce in cresta),
+  // lo spessore è quanto si sente. La superficie è l'onda di tutta la canzone. Il mare si muove piano,
+  // e mentre suona un'onda lunga accompagna la testina. Il righello (sezioni e battute) è in basso.
+  const ORDINE = { bass: 0, drums: 1, other: 2, mix: 3, vocals: 4 };
+  const fermo = matchMedia('(prefers-reduced-motion: reduce)');
   function misure() {
     const area = document.getElementById('s3-area'); const cv = document.getElementById('s3-c');
     const W = area.clientWidth, H = area.clientHeight, dpr = devicePixelRatio || 1;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
-    const lanes = corsie();
-    const RH = 34, WH = Math.max(56, Math.min(110, H * 0.24)), gap = 6;
-    const resto = H - RH - WH - gap * 2;
-    let hs = lanes.map(() => 0);
-    if (lanes.length) {
-      if (fuoco && lanes.some((l) => l.k === fuoco)) {
-        const piccola = Math.max(20, Math.min(34, (resto * 0.4) / Math.max(1, lanes.length - 1)));
-        hs = lanes.map((l) => (l.k === fuoco ? resto - piccola * (lanes.length - 1) - gap * (lanes.length - 1) : piccola));
-      } else { const h = Math.max(24, (resto - gap * (lanes.length - 1)) / lanes.length); hs = lanes.map(() => Math.min(h, 90)); }
-    }
-    let y = RH + WH + gap * 2;
-    const righe = lanes.map((l, i) => { const r = { ...l, y, h: hs[i] }; y += hs[i] + gap; return r; });
+    const lanes = corsie().sort((a, b) => (ORDINE[a.parte] ?? 3) - (ORDINE[b.parte] ?? 3));
+    const RH = 58, RY = H - RH;                                   // righello in basso
+    const fz = fuoco && lanes.find((l) => l.k === fuoco);
+    const MT = 8, MB = fz ? Math.round(MT + Math.max(70, RY * 0.32)) : RY - 2;
+    const righe = fz ? [{ ...fz, y: MB + 10, h: Math.max(60, RY - MB - 16) }] : [];
     const X0 = 10, PW = W - 20, tot = Math.max(1, totale());
     if (vista) { const sp = Math.min(tot, vista.b - vista.a); vista.a = Math.max(0, Math.min(tot - sp, vista.a)); vista.b = vista.a + sp; }
     const va = vista ? vista.a : 0, vb = vista ? vista.b : tot, sp = vb - va;
-    L = { W, H, dpr, RH, WH, righe, X0, PW, tot, va, vb, sp, xDi: (bar) => X0 + ((bar - va) / sp) * PW, barDi: (x) => Math.max(va, Math.min(vb, va + ((x - X0) / PW) * sp)), wy: RH + gap, cv };
+    L = { W, H, dpr, RH, RY, MT, MB, lanes, righe, X0, PW, tot, va, vb, sp, xDi: (bar) => X0 + ((bar - va) / sp) * PW, barDi: (x) => Math.max(va, Math.min(vb, va + ((x - X0) / PW) * sp)), cv };
     return L;
   }
-  let statico = null;
+  // colore di uno strato: la parte dà il colore, la canzone lo sposta un po' (due voci = due rosa diversi)
+  const tintaDi = (l) => { const b = [...new Set(corsie().map((x) => x.brano))].indexOf(l.brano); const sp = b > 0 ? (b % 2 ? -1 : 1) * Math.ceil(b / 2) * 22 : 0; return ((COLORI[l.parte] ?? 0) + sp + 360) % 360; };
+  const liscia = (a) => { const o = new Float32Array(a.length); for (let i = 0; i < a.length; i++) { let s = 0, n = 0; for (let d = -2; d <= 2; d++) { const j = i + d; if (j < 0 || j >= a.length) continue; const w = 3 - Math.abs(d); s += a[j] * w; n += w; } o[i] = a[i] ? s / n : 0; } return o; };
+  let statico = null, mare = null, tMare = 0, ultimoFrame = 0;
   function disegna() {
     if (!document.getElementById('s3-c')) return;
-    const { W, H, dpr, RH, WH, righe, X0, PW, tot, xDi, wy, cv, va, sp } = misure();
+    const { W, H, dpr, RY, MT, MB, lanes, righe, X0, PW, tot, xDi, cv, va, sp } = misure();
     const barPx = (px) => va + (px / PW) * sp;
     statico = statico || document.createElement('canvas');
     statico.width = cv.width; statico.height = cv.height;
@@ -983,91 +990,218 @@ export async function apriStudio(ctx, prog) {
     g.clearRect(0, 0, W, H);
     const scuro = matchMedia('(prefers-color-scheme: dark)').matches;
     const testo = scuro ? '#f3efe8' : '#2a2520', tenue = scuro ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.05)';
-    // righello: sezioni e battute
+    // cielo: ogni sezione ha la sua luce, con una riga sottile dove cambia
     for (const gr of gruppi()) {
       const x0 = xDi(gr.da), x1 = xDi(gr.a), h = tinta(gr.nome);
-      g.fillStyle = `hsl(${h} 70% ${scuro ? 30 : 84}%)`; arrot(g, x0 + 1, 2, x1 - x0 - 2, RH - 12, 8); g.fill();
-      g.fillStyle = testo; g.font = '700 12px system-ui'; g.textBaseline = 'middle';
-      g.save(); g.beginPath(); g.rect(x0 + 2, 0, x1 - x0 - 4, RH); g.clip(); g.fillText(gr.nome, x0 + 7, 2 + (RH - 12) / 2); g.restore();
-      // tinta leggera sotto, sull'onda
-      g.fillStyle = `hsla(${h} 70% 60% / .13)`; g.fillRect(x0, wy, x1 - x0, WH);
+      const sf = g.createLinearGradient(0, MT, 0, MB);
+      sf.addColorStop(0, `hsla(${h} 60% 60% / 0)`); sf.addColorStop(1, `hsla(${h} 60% 60% / ${scuro ? 0.16 : 0.12})`);
+      g.fillStyle = sf; g.fillRect(x0, MT, x1 - x0, MB - MT);
+      g.fillStyle = scuro ? 'rgba(255,255,255,.10)' : 'rgba(0,0,0,.08)'; g.fillRect(x0, MT, 1, MB - MT);
+    }
+    // righello in basso: sezioni grandi e battute
+    g.fillStyle = scuro ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.035)'; g.fillRect(0, RY, W, H - RY);
+    for (const gr of gruppi()) {
+      const x0 = xDi(gr.da), x1 = xDi(gr.a), h = tinta(gr.nome);
+      g.fillStyle = `hsl(${h} 65% ${scuro ? 32 : 82}%)`; arrot(g, x0 + 1.5, RY + 6, x1 - x0 - 3, 28, 9); g.fill();
+      g.fillStyle = testo; g.font = '700 13px system-ui'; g.textBaseline = 'middle';
+      g.save(); g.beginPath(); g.rect(x0 + 3, RY, x1 - x0 - 6, 40); g.clip(); g.fillText(gr.nome, Math.max(x0, X0) + 9, RY + 20.5); g.restore();
     }
     const passoT = sp > 96 ? 16 : sp > 48 ? 8 : sp > 16 ? 4 : 1;
-    g.fillStyle = scuro ? '#a8a093' : '#8a8074'; g.font = '10px system-ui'; g.textBaseline = 'alphabetic';
-    for (let b = Math.ceil(va / passoT) * passoT; b <= va + sp; b += passoT) { const x = xDi(b); g.fillRect(x, RH - 8, 1, 6); if (b < tot) g.fillText(String(b + 1), x + 2, RH - 1); }
-    g.save(); g.beginPath(); g.rect(X0, 0, PW, H); g.clip();
-    // velocità diverse: un segno sull'onda
-    { let acc = 0; for (const bl of prog.blocchi) { if (bl.velocita && Math.abs(bl.velocita - 1) > 0.01) { g.fillStyle = testo; g.font = '700 11px system-ui'; g.fillText(bl.velocita < 1 ? '🐢' : '🐇', xDi(acc) + 3, wy + 13); } acc += bl.battute; } }
-    // onda del mix
-    const lanes = corsie();
-    for (let px = 0; px < PW; px += 2) {
-      const b0 = barPx(px), b1 = barPx(px + 2);
-      let s = 0; for (const l of lanes) { const a = ampiezza(l.k, b0, b1); s += a * a; }
-      const a = Math.min(1, Math.sqrt(s) * 0.62), h = Math.max(1, a * (WH / 2 - 4));
-      const gr = gruppoA((b0 + b1) / 2);
-      g.fillStyle = `hsl(${tinta(gr?.nome || '')} 55% ${scuro ? 62 : 42}%)`;
-      g.fillRect(X0 + px, wy + WH / 2 - h, 1.6, h * 2);
+    g.fillStyle = scuro ? '#a8a093' : '#8a8074'; g.font = '11px system-ui'; g.textBaseline = 'alphabetic';
+    for (let b = Math.ceil(va / passoT) * passoT; b <= va + sp; b += passoT) { const x = xDi(b); g.fillRect(x, RY + 38, 1, 7); if (b < tot) g.fillText(String(b + 1), x + 3, RY + 50); }
+    g.save(); g.beginPath(); g.rect(X0, 0, PW, RY); g.clip();
+    // velocità diverse: un segno in cielo
+    { let acc = 0; for (const bl of prog.blocchi) { if (bl.velocita && Math.abs(bl.velocita - 1) > 0.01) { g.fillStyle = testo; g.font = '700 12px system-ui'; g.fillText(bl.velocita < 1 ? '🐢' : '🐇', xDi(acc) + 4, MT + 14); } acc += bl.battute; } }
+    // il mare: quanto si sente ogni parte, colonna per colonna
+    const COL = 3, nC = Math.ceil(PW / COL) + 1;
+    const amp = lanes.map((l) => { const a = new Float32Array(nC); for (let c = 0; c < nC; c++) a[c] = ampiezza(l.k, barPx(c * COL), barPx(c * COL + COL)); return liscia(a); });
+    const muto = lanes.map((l) => {
+      const m = new Uint8Array(nC); let acc = 0;
+      for (const bl of prog.blocchi) {
+        const S = acc; acc += bl.battute; const ps = bl.parti.filter(diCorsia(l.k));
+        if (ps.length && ps.every((p) => p.muto)) for (let c = Math.max(0, Math.floor((xDi(S) - X0) / COL)); c < Math.min(nC, Math.ceil((xDi(acc) - X0) / COL)); c++) m[c] = 1;
+      }
+      return m;
+    });
+    const alto = (MB - MT) * 0.8, loud = new Float32Array(nC);
+    const th = lanes.map(() => new Float32Array(nC));
+    for (let c = 0; c < nC; c++) {
+      let s = 0; for (let i = 0; i < lanes.length; i++) s += amp[i][c];
+      loud[c] = Math.min(1, s);
+      const tot2 = alto * (1 - Math.exp(-1.5 * s));                 // più parti insieme = mare più alto, ma senza uscire
+      for (let i = 0; i < lanes.length; i++) th[i][c] = amp[i][c] ? Math.max(3, s ? tot2 * amp[i][c] / s : 0) : 0;
     }
-    // parti
+    // dove mettere il nome di ogni strato: nel punto più largo
+    const etich = lanes.map((l, i) => { let mc = -1, mv = 0; for (let c = 2; c < nC - 2; c++) if (th[i][c] > mv) { mv = th[i][c]; mc = c; } return mv >= 17 ? mc : -1; });
+    mare = { COL, nC, th, muto, loud, etich, scuro, cime: [], basi: [] };
+    // dettaglio di una parte (tieni premuto): la sua corsia grande sotto il mare
     for (const r of righe) {
       const [ico] = PARTI[r.parte] || ['•'];
       const hue = COLORI[r.parte] ?? 0;
-      g.fillStyle = tenue; arrot(g, X0, r.y, PW, r.h, 8); g.fill();
-      const metà = r.y + r.h / 2, amp = r.h / 2 - 3;
-      // dove la parte c'è ma è spenta: tratteggio grigio
-      { let acc = 0; for (const bl of prog.blocchi) { const S = acc; acc += bl.battute; const ps = bl.parti.filter(diCorsia(r.k)); if (ps.length && ps.every((p) => p.muto)) { g.strokeStyle = scuro ? 'rgba(255,255,255,.25)' : 'rgba(0,0,0,.2)'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(xDi(S) + 2, metà); g.lineTo(xDi(acc) - 2, metà); g.stroke(); g.setLineDash([]); } } }
-      g.fillStyle = `hsl(${hue} 65% ${scuro ? 62 : 52}%)`;
-      for (let px = 0; px < PW; px += 2) {
-        const a = ampiezza(r.k, barPx(px), barPx(px + 2)); if (!a) continue;
-        const h = Math.max(1, a * amp); g.fillRect(X0 + px, metà - h, 1.6, h * 2);
+      g.fillStyle = tenue; arrot(g, X0, r.y, PW, r.h, 10); g.fill();
+      const metà = r.y + r.h / 2 - 8, ampR = r.h / 2 - 14, hueR = tintaDi(r);
+      { // onda morbida, specchiata: sopra la cresta, sotto il riflesso
+        const a = new Float32Array(nC); for (let c = 0; c < nC; c++) a[c] = ampiezza(r.k, barPx(c * COL), barPx(c * COL + COL));
+        const b = liscia(a), su = [], giu = [];
+        for (let c = 0; c < nC; c++) { const h = b[c] ? Math.max(1.5, b[c] * ampR) : 0.5; su.push(metà - h); giu.push(metà + h * 0.8); }
+        g.beginPath(); g.moveTo(X0, su[0]);
+        for (let c = 0; c < nC - 1; c++) g.quadraticCurveTo(X0 + c * COL, su[c], X0 + (c + 0.5) * COL, (su[c] + su[c + 1]) / 2);
+        g.lineTo(X0 + (nC - 1) * COL, giu[nC - 1]);
+        for (let c = nC - 1; c > 0; c--) g.quadraticCurveTo(X0 + c * COL, giu[c], X0 + (c - 0.5) * COL, (giu[c] + giu[c - 1]) / 2);
+        g.closePath();
+        const gr = g.createLinearGradient(0, metà - ampR, 0, metà + ampR);
+        gr.addColorStop(0, `hsla(${hueR} 85% ${scuro ? 72 : 68}% / .95)`); gr.addColorStop(0.5, `hsla(${hueR + 10} 75% ${scuro ? 48 : 52}% / .95)`); gr.addColorStop(1, `hsla(${hueR + 20} 70% ${scuro ? 30 : 75}% / .5)`);
+        g.fillStyle = gr; g.fill();
+        g.beginPath(); g.moveTo(X0, su[0]); for (let c = 0; c < nC - 1; c++) g.quadraticCurveTo(X0 + c * COL, su[c], X0 + (c + 0.5) * COL, (su[c] + su[c + 1]) / 2);
+        g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.6; g.stroke(); g.lineWidth = 1;
       }
-      // dettaglio: parole / colpi / note
-      if (fuoco === r.k) {
-        const evs = eventiCorsia(r.k);
-        const note = evs.filter((e) => e.nota);
-        if (note.length) { const mi = Math.min(...note.map((n) => n.midi)), ma = Math.max(...note.map((n) => n.midi)) + 1; g.fillStyle = scuro ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.45)';
-          note.forEach((n) => { const y = r.y + 6 + (1 - (n.midi - mi) / Math.max(1, ma - mi)) * (r.h * 0.45); g.fillRect(xDi(n.x0), y, Math.max(2, xDi(n.x1) - xDi(n.x0)), 3); }); }
-        g.font = '600 11px system-ui'; g.textBaseline = 'middle';
-        for (const e of evs.filter((x) => !x.nota)) {
-          const x0 = xDi(e.x0), x1 = Math.max(x0 + 3, xDi(e.x1));
-          const scelto = selN.has(e.chiave), mod = e.m.ripeti > 1 || (e.m.volume != null && e.m.volume !== 1) || e.m.tono || (e.m.effetti || []).length || e.m.velocita;
-          const yb = e.ev.tipo === 'parola' ? r.y + r.h - 24 : r.y + r.h - 16;
-          g.fillStyle = e.m.muto ? (scuro ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.08)') : scelto ? '#f0a24a' : `hsl(${hue} 70% ${scuro ? 40 : 88}%)`;
-          arrot(g, x0, yb, x1 - x0 - 1, e.ev.tipo === 'parola' ? 20 : 12, 5); g.fill();
-          if (mod || scelto) { g.strokeStyle = scelto ? '#b36b12' : '#f0a24a'; g.lineWidth = 2; g.stroke(); g.lineWidth = 1; }
-          if (e.ev.tipo === 'parola' && x1 - x0 > 16) { g.save(); g.beginPath(); g.rect(x0, yb, x1 - x0, 20); g.clip(); g.fillStyle = e.m.muto ? '#999' : testo; g.fillText(e.ev.p + (e.m.ripeti > 1 ? ` ×${e.m.ripeti}` : ''), x0 + 3, yb + 10); g.restore(); }
-        }
-        if (!evs.length) { g.fillStyle = testo; g.font = '12px system-ui'; g.fillText(online ? 'Cerco parole e colpi…' : 'Serve il PC acceso per vedere i dettagli', X0 + 44, r.y + 16); }
+      const evs = eventiCorsia(r.k);
+      const note = evs.filter((e) => e.nota);
+      if (note.length) { const mi = Math.min(...note.map((n) => n.midi)), ma = Math.max(...note.map((n) => n.midi)) + 1; g.fillStyle = scuro ? 'rgba(255,255,255,.55)' : 'rgba(0,0,0,.45)';
+        note.forEach((n) => { const y = r.y + 6 + (1 - (n.midi - mi) / Math.max(1, ma - mi)) * (r.h * 0.45); g.fillRect(xDi(n.x0), y, Math.max(2, xDi(n.x1) - xDi(n.x0)), 3); }); }
+      g.font = '600 11px system-ui'; g.textBaseline = 'middle';
+      for (const e of evs.filter((x) => !x.nota)) {
+        const x0 = xDi(e.x0), x1 = Math.max(x0 + 3, xDi(e.x1));
+        const scelto = selN.has(e.chiave), mod = e.m.ripeti > 1 || (e.m.volume != null && e.m.volume !== 1) || e.m.tono || (e.m.effetti || []).length || e.m.velocita;
+        const yb = e.ev.tipo === 'parola' ? r.y + r.h - 24 : r.y + r.h - 16;
+        g.fillStyle = e.m.muto ? (scuro ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.08)') : scelto ? '#f0a24a' : `hsl(${hue} 70% ${scuro ? 40 : 88}%)`;
+        arrot(g, x0, yb, x1 - x0 - 1, e.ev.tipo === 'parola' ? 20 : 12, 5); g.fill();
+        if (mod || scelto) { g.strokeStyle = scelto ? '#b36b12' : '#f0a24a'; g.lineWidth = 2; g.stroke(); g.lineWidth = 1; }
+        if (e.ev.tipo === 'parola' && x1 - x0 > 16) { g.save(); g.beginPath(); g.rect(x0, yb, x1 - x0, 20); g.clip(); g.fillStyle = e.m.muto ? '#999' : testo; g.fillText(e.ev.p + (e.m.ripeti > 1 ? ` ×${e.m.ripeti}` : ''), x0 + 3, yb + 10); g.restore(); }
       }
-      // nome della parte
-      g.font = '600 10px system-ui'; g.textBaseline = 'middle';
-      const et = `${ico} ${PARTI[r.parte]?.[1] || r.parte} · ${titolo(r.brano).slice(0, 14)}`;
-      const lw = Math.min(PW / 2, g.measureText(et).width + 10);
-      g.fillStyle = scuro ? 'rgba(30,27,24,.72)' : 'rgba(255,255,255,.72)'; arrot(g, X0 + 2, r.y + 2, lw, 16, 6); g.fill();
-      g.fillStyle = testo; g.fillText(et, X0 + 6, r.y + 10.5);
-      if (corsiaSel === r.k) { g.strokeStyle = '#f0a24a'; g.lineWidth = 2.5; arrot(g, X0, r.y, PW, r.h, 8); g.stroke(); g.lineWidth = 1; }
+      if (!evs.length) { g.fillStyle = testo; g.font = '12px system-ui'; g.fillText(online ? 'Cerco parole e colpi…' : 'Serve il PC acceso per vedere i dettagli', X0 + 10, r.y + 30); }
+      const et = `${ico} ${PARTI[r.parte]?.[1] || r.parte} · ${titolo(r.brano).slice(0, 18)} · da vicino`;
+      const lw = Math.min(PW - 4, g.measureText(et).width + 12);
+      g.fillStyle = scuro ? 'rgba(30,27,24,.75)' : 'rgba(255,255,255,.8)'; arrot(g, X0 + 2, r.y + 3, lw, 18, 7); g.fill();
+      g.fillStyle = testo; g.fillText(et, X0 + 8, r.y + 12.5);
     }
     g.restore();
-    if (!lanes.length) { g.fillStyle = testo; g.font = '14px system-ui'; g.fillText('Tocca ＋ in alto per aggiungere una canzone o una parte', X0 + 6, RH + WH + 40); }
-    // tratto scelto
-    if (sel) {
-      const x0 = xDi(sel.a), x1 = xDi(sel.b);
-      g.fillStyle = 'rgba(240,162,74,.22)'; g.fillRect(x0, RH, x1 - x0, H - RH);
-      g.fillStyle = '#f0a24a'; g.fillRect(x0 - 1, RH, 2.5, H - RH); g.fillRect(x1 - 1.5, RH, 2.5, H - RH);
-    }
+    if (!lanes.length) { g.fillStyle = testo; g.font = '14px system-ui'; g.textBaseline = 'middle'; g.fillText('Tocca ＋ in alto per aggiungere una canzone o una parte', X0 + 6, (MT + MB) / 2); }
     disegnaTestina();
   }
+  // disegna il mare al tempo t (secondi): strati dal fondo alla cresta, con increspature che scorrono
+  function disegnaMare(g, t, suona) {
+    const { X0, PW, MB, RY, lanes, xDi } = L; const { COL, nC, th, muto, loud, etich, scuro } = mare;
+    const xt = xDi(Math.min(testina, L.tot));
+    const forza = suona ? 1 : 0.45;
+    let base = new Float32Array(nC).fill(MB);
+    mare.cime = []; mare.basi = [];
+    g.save(); g.beginPath(); g.rect(X0, 0, PW, RY); g.clip();
+    const curva = (ys, dx) => {                                  // linea morbida tra i punti (curve, non scalini)
+      if (dx > 0) { g.lineTo(X0, ys[0]); for (let c = 0; c < nC - 1; c++) g.quadraticCurveTo(X0 + c * COL, ys[c], X0 + (c + 0.5) * COL, (ys[c] + ys[c + 1]) / 2); g.lineTo(X0 + (nC - 1) * COL, ys[nC - 1]); }
+      else { g.lineTo(X0 + (nC - 1) * COL, ys[nC - 1]); for (let c = nC - 1; c > 0; c--) g.quadraticCurveTo(X0 + c * COL, ys[c], X0 + (c - 0.5) * COL, (ys[c] + ys[c - 1]) / 2); g.lineTo(X0, ys[0]); }
+    };
+    for (let i = 0; i < lanes.length; i++) {
+      const l = lanes[i], hue = tintaDi(l), quota = (i + 1) / lanes.length;
+      const top = new Float32Array(nC);
+      for (let c = 0; c < nC; c++) {
+        let h = th[i][c] || (muto[i][c] ? 6 : 0);
+        if (h > 0) {
+          const x = X0 + c * COL, ld = loud[c];
+          h += forza * (Math.sin(x * 0.045 - t * 1.9 + i * 1.3) * 0.6 + Math.sin(x * 0.12 + t * 2.7 + i * 0.7) * 0.4) * (1 + 3.2 * ld) * (0.4 + 0.6 * quota);
+          if (suona) { const d = (x - xt) / 28; h += 16 * ld * Math.exp(-d * d) * quota; }
+          h = Math.max(1, h);
+        }
+        top[c] = base[c] - h;
+      }
+      g.beginPath(); g.moveTo(X0, base[0]); curva(top, 1); curva(base, -1); g.closePath();
+      let cima = MB; for (let c = 0; c < nC; c++) if (top[c] < cima) cima = top[c];
+      const gr = g.createLinearGradient(0, cima, 0, MB);
+      gr.addColorStop(0, `hsla(${hue} 90% ${scuro ? 74 : 72}% / .93)`);
+      gr.addColorStop(0.35, `hsla(${hue + 8} 78% ${scuro ? 55 : 58}% / .9)`);
+      gr.addColorStop(1, `hsla(${hue + 22} 72% ${scuro ? 20 : 30}% / .95)`);
+      g.fillStyle = gr; g.fill();
+      // dentro l'acqua: increspature chiare che seguono la cresta e scorrono
+      g.save(); g.clip();
+      g.strokeStyle = scuro ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.28)'; g.lineWidth = 1.2;
+      for (let k = 1; k <= 3; k++) {
+        const off = k * 9, ys = new Float32Array(nC);
+        for (let c = 0; c < nC; c++) ys[c] = top[c] + off + Math.sin((X0 + c * COL) * 0.07 - t * (1.1 + k * 0.4) + k * 2 + i) * (1.5 + k);
+        g.beginPath(); g.moveTo(X0, ys[0]); curva(ys, 1); g.stroke();
+      }
+      g.restore();
+      // cresta schiumosa di ogni strato
+      g.beginPath(); g.moveTo(X0, top[0]); curva(top, 1);
+      g.strokeStyle = scuro ? 'rgba(255,255,255,.45)' : 'rgba(255,255,255,.7)'; g.lineWidth = 1.3; g.stroke(); g.lineWidth = 1;
+      if (muto[i].some((x) => x)) {                              // parte spenta: acqua grigia e ferma
+        g.save(); g.clip(); g.fillStyle = scuro ? 'rgba(60,60,60,.85)' : 'rgba(190,190,190,.9)';
+        let c0 = -1; for (let c = 0; c <= nC; c++) { const on = c < nC && muto[i][c] && !th[i][c]; if (on && c0 < 0) c0 = c; if (!on && c0 >= 0) { g.fillRect(X0 + c0 * COL - 1, 0, (c - c0) * COL + 2, MB); c0 = -1; } }
+        g.restore();
+      }
+      if (corsiaSel === l.k) { g.strokeStyle = '#f0a24a'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(X0, base[0]); curva(top, 1); curva(base, -1); g.closePath(); g.stroke(); g.lineWidth = 1; }
+      mare.cime.push(top); mare.basi.push(base);
+      base = top;
+    }
+    // schiuma sulla cresta
+    if (lanes.length) {
+      g.beginPath(); g.moveTo(X0, base[0]); curva(base, 1);
+      g.strokeStyle = scuro ? 'rgba(255,255,255,.8)' : 'rgba(255,255,255,.95)'; g.lineWidth = 2; g.stroke();
+      g.strokeStyle = scuro ? 'rgba(255,255,255,0)' : 'rgba(40,70,100,.25)'; g.lineWidth = 1; g.beginPath(); g.moveTo(X0, base[0] - 1.5); curva(base.map((y) => y - 1.5), 1); g.stroke();
+      if (suona) {                                               // spruzzi dove passa la testina
+        const c = Math.max(0, Math.min(nC - 1, Math.round((xt - X0) / COL))), ld = loud[c];
+        g.fillStyle = 'rgba(255,255,255,.85)';
+        for (let k = 0; k < 7; k++) { const x = xt + Math.sin(t * 5 + k * 2.1) * 16, y = base[c] - 4 - Math.abs(Math.sin(t * 3.3 + k * 1.7)) * 18 * ld; g.beginPath(); g.arc(x, y, 1.2 + (k % 3) * 0.6, 0, 7); g.fill(); }
+      }
+      // nomi degli strati
+      g.font = '600 11px system-ui'; g.textBaseline = 'middle';
+      const posti = [];
+      lanes.forEach((l, i) => {
+        const c = etich[i]; if (c < 0) return;
+        const y = (mare.cime[i][c] + mare.basi[i][c]) / 2, et = `${PARTI[l.parte]?.[0] || '•'} ${PARTI[l.parte]?.[1] || l.parte}${new Set(lanes.map((x) => x.brano)).size > 1 ? ' · ' + titolo(l.brano).slice(0, 12) : ''}`;
+        const w = g.measureText(et).width + 12, x = Math.max(X0 + 2, Math.min(X0 + PW - w - 2, X0 + c * COL - w / 2));
+        if (posti.some((q) => x < q.x + q.w + 4 && q.x < x + w + 4 && Math.abs(q.y - y) < 22)) return;   // niente nomi uno sopra l'altro
+        posti.push({ x, y, w });
+        g.fillStyle = scuro ? 'rgba(20,18,16,.55)' : 'rgba(255,255,255,.7)'; arrot(g, x, y - 9, w, 18, 9); g.fill();
+        g.fillStyle = scuro ? '#fff' : '#2a2520'; g.fillText(et, x + 6, y + 0.5);
+      });
+    }
+    g.restore();
+  }
   function disegnaTestina() {
-    if (!L || !statico) return;
+    if (!L || !statico || !mare) return;
+    const now = performance.now(), suona = staSuonando();
+    if (!fermo.matches) tMare += Math.min(0.05, (now - (ultimoFrame || now)) / 1000) * (suona ? 1 : 0.35);
+    ultimoFrame = now;
     const g = L.cv.getContext('2d');
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, L.cv.width, L.cv.height); g.drawImage(statico, 0, 0);
     g.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
+    disegnaMare(g, tMare, suona);
+    // tratto scelto
+    if (sel) {
+      const x0 = L.xDi(sel.a), x1 = L.xDi(sel.b);
+      g.fillStyle = 'rgba(240,162,74,.2)'; g.fillRect(x0, 0, x1 - x0, L.H);
+      g.fillStyle = '#f0a24a'; g.fillRect(x0 - 1, 0, 2.5, L.H); g.fillRect(x1 - 1.5, 0, 2.5, L.H);
+    }
     const x = L.xDi(Math.min(testina, L.tot));
-    if (x < L.X0 - 1 || x > L.X0 + L.PW + 1) return;
-    g.fillStyle = '#e5484d'; g.fillRect(x - 1, L.RH - 6, 2, L.H - L.RH + 6);
-    g.beginPath(); g.moveTo(x - 6, L.RH - 10); g.lineTo(x + 6, L.RH - 10); g.lineTo(x, L.RH - 3); g.fill();
-    const lab = document.getElementById('st-tempo'); if (lab && !staSuonando()) lab.textContent = mmss(testina * tempo().bat);
+    if (x >= L.X0 - 1 && x <= L.X0 + L.PW + 1) {
+      g.fillStyle = '#e5484d'; g.fillRect(x - 1, 0, 2, L.RY + 6);
+      g.beginPath(); g.arc(x, L.RY + 6, 6, 0, 7); g.fill();
+    }
+    const lab = document.getElementById('st-tempo'); if (lab && !suona) lab.textContent = mmss(testina * tempo().bat);
   }
+  // il mare si muove piano anche da fermo (non se il telefono chiede meno movimento)
+  let animaRaf = 0, animaT = 0;
+  const anima = (now) => {
+    if (!stillHere() || !document.getElementById('s3-c')) { animaRaf = 0; return; }
+    if (!document.hidden && !staSuonando() && !fermo.matches && now - animaT > 40) { animaT = now; disegnaTestina(); }
+    animaRaf = requestAnimationFrame(anima);
+  };
+  // chi c'è sotto il dito: righello, uno strato del mare (una parte), il cielo (tutto il mix) o la corsia da vicino
+  const sottoDito = (x, y) => {
+    if (y >= L.RY) return { tipo: 'righello' };
+    const r = L.righe.find((q) => y >= q.y - 3 && y < q.y + q.h + 3); if (r) return { tipo: 'corsia', k: r.k, r };
+    if (y > L.MB + 4) return { tipo: 'vuoto' };
+    if (!mare || !mare.cime.length) return { tipo: 'onda' };
+    const c = Math.max(0, Math.min(mare.nC - 1, Math.round((x - L.X0) / mare.COL)));
+    let vicino = null, dist = 9;
+    for (let i = L.lanes.length - 1; i >= 0; i--) {
+      const top = mare.cime[i][c], bot = mare.basi[i][c]; if (bot - top < 0.5) continue;
+      if (y >= top && y <= bot) return { tipo: 'corsia', k: L.lanes[i].k, mare: true };
+      const d = y < top ? top - y : y - bot; if (d < dist) { dist = d; vicino = L.lanes[i].k; }
+    }
+    if (vicino) return { tipo: 'corsia', k: vicino, mare: true };
+    return { tipo: 'onda' };
+  };
   function arrot(g, x, y, w, h, r) { w = Math.max(0, w); r = Math.min(r, w / 2, h / 2); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
   // ---------------- comandi (barra di icone)
@@ -1360,7 +1494,8 @@ export async function apriStudio(ctx, prog) {
     const cv = document.getElementById('s3-c'), lente = document.getElementById('s3-lente'), bolla = document.getElementById('s3-bolla');
     const dita = new Map();
     let g = null, pz = null, ultimoTap = null;
-    const riga = (y) => { if (y < L.RH) return { tipo: 'righello' }; if (y < L.RH + L.WH + 8) return { tipo: 'onda' }; const r = L.righe.find((x) => y >= x.y - 3 && y < x.y + x.h + 3); return r ? { tipo: 'corsia', k: r.k, r } : { tipo: 'vuoto' }; };
+    const riga = sottoDito;
+    const dentro = (r) => r?.tipo === 'corsia' && r.k === fuoco && !r.mare;   // sulla corsia vista da vicino
     const punto = (ev) => { const rc = cv.getBoundingClientRect(); return { x: ev.clientX - rc.left, y: ev.clientY - rc.top }; };
     const eventoA = (k, bar) => eventiCorsia(k).filter((e) => !e.nota).find((e) => bar >= e.x0 - 0.06 && bar <= e.x1 + 0.06);
     const mostraBolla = (testo, x, y) => { bolla.hidden = false; bolla.textContent = testo; bolla.style.transform = `translate(${Math.max(4, Math.min(L.W - 150, x - 70))}px, ${Math.max(4, y - 70)}px)`; };
@@ -1391,7 +1526,7 @@ export async function apriStudio(ctx, prog) {
         return;
       }
       if (dita.size > 2) return;
-      g = { x0: p.x, y0: p.y, x: p.x, y: p.y, t0: performance.now(), stato: 'attesa', riga: riga(p.y), bar0: L.barDi(p.x), ult: [] };
+      g = { x0: p.x, y0: p.y, x: p.x, y: p.y, t0: performance.now(), stato: 'attesa', riga: riga(p.x, p.y), bar0: L.barDi(p.x), ult: [] };
       g.timer = setTimeout(() => {
         if (!g || g.stato !== 'attesa') return;
         navigator.vibrate?.(10);
@@ -1420,7 +1555,7 @@ export async function apriStudio(ctx, prog) {
         if (g.riga.tipo === 'righello' && vista) { g.stato = 'scorri'; g.va0 = vista.a; }
         else if (g.riga.tipo === 'righello' || Math.abs(dx) >= Math.abs(dy)) {
           g.stato = 'seleziona'; g.inizioLente = now;
-          if (g.riga.tipo === 'corsia' && fuoco === g.riga.k) { g.eventi = true; selN.clear(); }
+          if (dentro(g.riga)) { g.eventi = true; selN.clear(); }
           else { corsiaSel = g.riga.tipo === 'corsia' ? g.riga.k : null; }
         } else if (g.riga.tipo === 'onda' || g.riga.tipo === 'corsia') { g.stato = 'volume'; }
         else g.stato = 'niente';
@@ -1444,7 +1579,7 @@ export async function apriStudio(ctx, prog) {
         const f = Math.pow(2, -dy / 140);
         g.f = Math.max(0.1, Math.min(4, f));
         let chi = g.riga.tipo === 'onda' ? 'Tutto il mix' : PARTI[g.riga.k.split('|')[1]][1];
-        if (g.riga.tipo === 'corsia' && fuoco === g.riga.k) chi = 'Parola/colpo';
+        if (dentro(g.riga)) chi = 'Parola/colpo';
         mostraBolla(`${dy < 0 ? '🔊' : '🔉'} ${chi} ${g.f >= 1 ? '+' : ''}${Math.round((g.f - 1) * 100)}%`, p.x, p.y);
       }
     });
@@ -1458,8 +1593,8 @@ export async function apriStudio(ctx, prog) {
           const q = pz; pz = null; bolla.hidden = true;
           if (Math.abs(q.f - 1) > 0.05) {
             const bar = L.barDi(q.x);
-            const r0 = fuoco && riga(q.y).k === fuoco ? eventoA(fuoco, bar) : null;
-            if (r0 || (fuoco && selN.size && riga(q.y).k === fuoco)) { const evs = eventiScelti(r0); conEventi(evs, (m) => { m.velocita = Math.max(0.5, Math.min(2, Math.round((m.velocita || 1) / q.f * 100) / 100)); }, q.f > 1 ? '🐢 Più lento' : '🐇 Più veloce'); }
+            const r0 = dentro(riga(q.x, q.y)) ? eventoA(fuoco, bar) : null;
+            if (r0 || (selN.size && dentro(riga(q.x, q.y)))) { const evs = eventiScelti(r0); conEventi(evs, (m) => { m.velocita = Math.max(0.5, Math.min(2, Math.round((m.velocita || 1) / q.f * 100) / 100)); }, q.f > 1 ? '🐢 Più lento' : '🐇 Più veloce'); }
             else { const [a, b] = zonaDi(bar); velocitaTratto(a, b, q.f); }
           }
         }
@@ -1472,7 +1607,7 @@ export async function apriStudio(ctx, prog) {
       if (q.stato === 'seleziona') { disegnaStato(); if (strumento) disegnaStrumento(); return; }
       if (q.stato === 'volume') {
         if (Math.abs(q.f - 1) < 0.04) return;
-        if (q.riga.tipo === 'corsia' && fuoco === q.riga.k) { const e = eventoA(fuoco, q.bar0); const evs = eventiScelti(e); if (evs.length) conEventi(evs, (m) => { m.volume = Math.max(0, Math.min(2, Math.round((m.volume ?? 1) * q.f * 100) / 100)); }, `${q.f > 1 ? '🔊' : '🔉'} Volume di ${unici(evs).length} parole/colpi`); return; }
+        if (dentro(q.riga)) { const e = eventoA(fuoco, q.bar0); const evs = eventiScelti(e); if (evs.length) conEventi(evs, (m) => { m.volume = Math.max(0, Math.min(2, Math.round((m.volume ?? 1) * q.f * 100) / 100)); }, `${q.f > 1 ? '🔊' : '🔉'} Volume di ${unici(evs).length} parole/colpi`); return; }
         const [a, b] = zonaDi(q.bar0);
         volumeTratto(a, b, q.riga.tipo === 'corsia' ? q.riga.k : null, q.f);
         toast(`${q.f > 1 ? '🔊 Più forte' : '🔉 Più piano'}: ${q.riga.tipo === 'corsia' ? PARTI[q.riga.k.split('|')[1]][1] : 'tutto'} in ${descrivi(a, b)}`, 1400);
@@ -1486,7 +1621,7 @@ export async function apriStudio(ctx, prog) {
         const u = ultimoTap; ultimoTap = null;
         sel = u.selPrima; corsiaSel = u.corsiaPrima;            // il primo tocco non deve cambiare il tratto da ripetere
         if (u.fatto && pos === u.pos + 1) annulla(true);          // il primo tocco aveva acceso/spento: si torna indietro
-        if (q.riga.tipo === 'corsia' && fuoco === q.riga.k) { const e = eventoA(fuoco, q.bar0); if (e) { const n = ((e.m.ripeti || 1) % 4) + 1; conEventi(eventiScelti(e), (m) => { m.ripeti = n > 1 ? n : undefined; }, n > 1 ? `⟳ “${e.ev.p || 'colpo'}” ×${n}` : 'Ripetizione tolta'); } return; }
+        if (dentro(q.riga)) { const e = eventoA(fuoco, q.bar0); if (e) { const n = ((e.m.ripeti || 1) % 4) + 1; conEventi(eventiScelti(e), (m) => { m.ripeti = n > 1 ? n : undefined; }, n > 1 ? `⟳ “${e.ev.p || 'colpo'}” ×${n}` : 'Ripetizione tolta'); } return; }
         if (q.riga.tipo === 'onda' || q.riga.tipo === 'corsia') { const [a, b] = zonaDi(q.bar0); ripetiTratto(a, b); }
         return;
       }
@@ -1498,7 +1633,7 @@ export async function apriStudio(ctx, prog) {
         corsiaSel = null; ridisegna(); return;
       }
       if (q.riga.tipo === 'corsia') {
-        if (fuoco === q.riga.k) { const e = eventoA(fuoco, q.bar0); if (e) { const v = !e.m.muto; conEventi([e], (m) => { m.muto = v || undefined; }, v ? `🔇 “${e.ev.p || 'colpo'}” spento` : `🔈 “${e.ev.p || 'colpo'}” acceso`); ultimoTap.fatto = true; } return; }
+        if (dentro(q.riga)) { const e = eventoA(fuoco, q.bar0); if (e) { const v = !e.m.muto; conEventi([e], (m) => { m.muto = v || undefined; }, v ? `🔇 “${e.ev.p || 'colpo'}” spento` : `🔈 “${e.ev.p || 'colpo'}” acceso`); ultimoTap.fatto = true; } return; }
         const [a, b] = zonaDi(q.bar0);
         accendiSpegni(q.riga.k, a, b); ultimoTap.fatto = true;
       }
@@ -1512,9 +1647,11 @@ export async function apriStudio(ctx, prog) {
   // per le prove: come sono stati preparati i pezzi (durata, tono, tempo di calcolo)
   window.__s3pronti = async () => { const out = []; let acc = 0; for (const bl of prog.blocchi) { for (const p of bl.parti) { const f = finestra(p); if (!f || p.muto) continue; const t = performance.now(); const pr = await pronto({ bl, p, f }); const o = await carica(p.brano, p.parte, f); out.push({ parte: p.parte, battuta: acc, v: bl.velocita || 1, semi: semitoniDi(p), p: +pr.p.toFixed(4), a: +pr.a.toFixed(4), durOrig: +o.duration.toFixed(3), dur: +pr.buf.duration.toFixed(3), ms: Math.round(performance.now() - t), mod: (p.parole || []).length + (p.colpi || []).length, worker: !!lavoratore }); } acc += bl.battute; } return out; };
   window.__s3prepara = () => prepara();
+  window.__s3sotto = (x, y) => (L ? sottoDito(x, y) : null);
   window.__s3eventi = () => { if (!fuoco || !L) return []; const r = L.righe.find((x) => x.k === fuoco); return eventiCorsia(fuoco).filter((e) => !e.nota && e.x0 >= L.va && e.x1 <= L.vb).map((e) => ({ x: L.xDi((e.x0 + e.x1) / 2), y: r.y + r.h - 14, p: e.ev.p || 'colpo', chiave: e.chiave })); };
   salvaLocale(prog);
   ridisegna();
+  animaRaf = requestAnimationFrame(anima);
   document.addEventListener('touchend', sblocca, { once: true, capture: true });
   document.addEventListener('click', sblocca, { once: true, capture: true });
   if (online) setTimeout(() => prepara().then(() => disegna()), 300);
