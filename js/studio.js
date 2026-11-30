@@ -2,7 +2,8 @@
 // gesti per accendere/spegnere, scegliere tratti, volume, velocità, ripetere e lavorare su ogni parola o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=30';
+import * as EF from './effetti.js?v=31';
+import * as ST from './stira.js?v=31';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -192,13 +193,140 @@ export async function apriStudio(ctx, prog) {
     pr.catch(() => buffer.delete(k));
     return pr;
   }
-  // Appena si apre lo Studio si scaricano in sottofondo i pezzi di tutto il progetto (3 alla volta).
+  // ---------------- velocità e tono come nel remix vero (senza effetto "giradischi")
+  // Ogni pezzo viene rifatto una volta alla velocità e nella tonalità del mix (nel worker, la pagina resta fluida),
+  // poi ci si applicano le modifiche a parole, colpi e note come fa il PC. Il risultato resta in memoria.
+  let lavoratore = null, idL = 0;
+  const attesi = new Map();
+  // ms = lunghezza delle finestre: corta per i colpi (restano secchi e a tempo), lunga per voce e basso
+  const MS = { drums: 11, other: 22, mix: 22, bass: 45, vocals: 45 };
+  function calcola(op, canali, sr, x, ms = 45) {
+    const qui = () => Promise.resolve(op === 'trasponi' ? ST.trasponi(canali, sr, x, ms) : ST.stira(canali, sr, x, ms));
+    if (lavoratore === null) {
+      try {
+        lavoratore = new Worker(new URL('./stira.js?v=31', import.meta.url), { type: 'module' });
+        lavoratore.onmessage = (ev) => { const a = attesi.get(ev.data.id); attesi.delete(ev.data.id); if (a) { if (ev.data.errore) a[1](new Error(ev.data.errore)); else a[0](ev.data.canali); } };
+        lavoratore.onerror = () => { lavoratore = false; attesi.forEach(([, no]) => no(new Error('worker'))); attesi.clear(); };
+      } catch { lavoratore = false; }
+    }
+    if (!lavoratore) return qui();
+    return new Promise((ok, no) => { const id = ++idL; attesi.set(id, [ok, no]); lavoratore.postMessage({ id, op, canali, sr, fattore: x, semitoni: x, ms }); }).catch(qui);
+  }
+  const tonoMix = () => {
+    const t = prog.tonalita || {};
+    if (t.modo === 'nessuna') return null;
+    if (t.modo === 'fissa') return { tonica: Number(t.tonica) || 0, minore: !!t.minore };
+    const g = det[tempo().guida];
+    return g && g.tonica != null ? { tonica: g.tonica, minore: !!g.minore } : null;
+  };
+  function semitoniDi(p) {
+    let s = 0;
+    const d = det[p.brano], m = tonoMix();
+    if (m && d && d.tonica != null && p.parte !== 'drums') {
+      const pv = (d.tonica + (d.minore ? 3 : 0)) % 12, pb = (m.tonica + (m.minore ? 3 : 0)) % 12;
+      s = [0, 7, 5].map((x) => ((((pb + x - pv + 6) % 12) + 12) % 12) - 6).sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+    }
+    return s + (p.effetti || []).filter((e) => e.tipo === 'tono').reduce((t, e) => t + Number(e.semitoni || 0), 0);
+  }
+  const canaliDi = (buf) => Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
+  const nuovoBuffer = (canali, sr) => { const b = audioCtx().createBuffer(canali.length, Math.max(1, canali[0].length), sr); canali.forEach((c, i) => b.copyToChannel(c, i)); return b; };
+  const ricorda = (m, k, v, max) => { m.delete(k); m.set(k, v); while (m.size > max) m.delete(m.keys().next().value); v.catch(() => m.delete(k)); return v; };
+  const basi = new Map(), finiti = new Map();
+  // { buf, p (velocità di lettura = tono), a (quanto è stato allungato il pezzo) }
+  function pronto(l) {
+    const d = det[l.p.brano];
+    const { bpm, bat } = tempo();
+    const r = d ? rapporto(d.bpm, bpm) : 1, v = l.bl.velocita || 1;
+    const semi = semitoniDi(l.p), p0 = Math.pow(2, semi / 12), a0 = p0 / (r * v);
+    // quasi uguale: non si rifà il pezzo, si legge solo un filo più veloce/lento (il tono cambia di pochissimo, il tempo resta esatto)
+    const uguale = Math.abs(a0 - 1) < 0.002, a = uguale ? 1 : a0, p = uguale ? r * v : p0;
+    const kb = `${l.p.brano}|${l.p.parte}|${l.f.da.toFixed(2)}|${l.f.a.toFixed(2)}|${a.toFixed(4)}`;
+    const mods = { note: (l.p.note || []).filter((n) => Number(n.semitoni)), ev: [...(l.p.parole || []), ...(l.p.colpi || [])] };
+    const conv = p / v;
+    const kf = kb + '|' + (mods.note.length || mods.ev.length ? JSON.stringify([mods, l.p.parte === 'vocals', bat.toFixed(4), conv.toFixed(4)]) : '');
+    if (finiti.has(kf)) { const x = finiti.get(kf); finiti.delete(kf); finiti.set(kf, x); return x; }
+    const giro = carica(l.p.brano, l.p.parte, l.f);
+    let base = basi.get(kb);
+    if (!base) {
+      base = ricorda(basi, kb, giro.then(async (buf) => {
+        if (uguale) return buf;
+        try { return nuovoBuffer(await calcola('stira', canaliDi(buf), buf.sampleRate, a, MS[l.p.parte] || 22), buf.sampleRate); } catch { return null; }
+      }), 24);
+    }
+    const fin = base.then(async (bb) => {
+      if (!bb) return { buf: await giro, p: r * v, a: 1 };      // non si è riusciti: come prima (cambia un po' il tono)
+      if (!mods.note.length && !mods.ev.length) return { buf: bb, p, a };
+      try { return { buf: await modifiche(bb, l, a, conv, bat), p, a }; } catch { return { buf: bb, p, a }; }
+    });
+    return ricorda(finiti, kf, fin, 80);
+  }
+  // le stesse modifiche che fa il PC (progetto.py _modifiche), sul pezzo già alla velocità del mix
+  async function modifiche(bb, l, a, conv, bat) {
+    const sr = bb.sampleRate, ch = canaliDi(bb).map((c) => c.slice()), n = ch[0].length;
+    const S = (sec) => Math.round(sec * sr);
+    const reg = (t0, t1) => [Math.max(0, S((t0 - l.f.da) * a)), Math.min(n, S((t1 - l.f.da) * a))];
+    const pezzo = (x0, x1) => ch.map((c) => c.slice(x0, x1));
+    const scrivi = (pz, x0) => pz.forEach((c, i) => ch[i].set(c.subarray(0, Math.max(0, Math.min(c.length, n - x0))), x0));
+    const metti = (pz, x0) => pz.forEach((c, i) => { const y = ch[i]; for (let j = Math.max(0, -x0); j < c.length && x0 + j < n; j++) y[x0 + j] += c[j]; });
+    const zero = (x0, x1) => ch.forEach((c) => c.fill(0, x0, Math.min(n, x1)));
+    const sfuma = (m) => { const f = new Float32Array(m), z = Math.max(1, S(0.008)); for (let i = 0; i < m; i++) f[i] = Math.min(1, Math.min(i, m - 1 - i) / z); return f; };
+    const dissolvi = (pz, ins, outs) => pz.map((c) => { const y = c.slice(), A = Math.min(y.length, S(ins)), Z = Math.min(y.length, S(outs)); for (let i = 0; i < A; i++) y[i] *= i / A; for (let i = 0; i < Z; i++) y[y.length - 1 - i] *= i / Z; return y; });
+    const adatta = (pz, m) => pz.map((c) => { if (c.length >= m) return c.slice(0, m); const y = new Float32Array(m); y.set(c); return y; });
+    const voce = l.p.parte === 'vocals', ms = MS[l.p.parte] || 22;
+    for (const no of l.p.note || []) {
+      const sem = Number(no.semitoni || 0); const [a0, a1] = reg(no.da, no.a);
+      if (!sem || a1 - a0 <= 256) continue;
+      const y = adatta(await calcola('trasponi', pezzo(a0, a1), sr, sem, ms), a1 - a0), f = sfuma(a1 - a0);
+      ch.forEach((c, i) => { for (let j = 0; j < f.length; j++) c[a0 + j] = y[i][j] * f[j] + c[a0 + j] * (1 - f[j]); });
+    }
+    for (const m of [...(l.p.parole || []), ...(l.p.colpi || [])]) {
+      const [a0, a1] = reg(m.da, m.a);
+      if (a1 - a0 < 64) continue;
+      let pz = pezzo(a0, a1);
+      if (m.muto) { const f = sfuma(a1 - a0); ch.forEach((c) => { for (let j = 0; j < f.length; j++) c[a0 + j] *= 1 - f[j]; }); continue; }
+      if (m.volume != null && m.volume !== 1) { pz = pz.map((c) => c.map((x) => x * m.volume)); scrivi(pz, a0); }
+      if (m.tono) { pz = adatta(await calcola('trasponi', pz, sr, Number(m.tono), ms), a1 - a0); scrivi(pz, a0); }
+      if (m.velocita && Math.abs(m.velocita - 1) > 1e-3) {
+        const st = await calcola('stira', pz, sr, 1 / m.velocita, ms);
+        zero(a0, a1); metti(dissolvi(st, 0.004, 0.01), a0); pz = adatta(st, a1 - a0);
+      }
+      if ((m.effetti || []).length) {
+        const coda = S(2 * bat / 4 * conv);
+        const wet = await effettiPezzo(adatta(pz, a1 - a0 + coda), sr, m.effetti, bat * conv);
+        scrivi(wet.map((c) => c.subarray(0, a1 - a0)), a0); metti(wet.map((c) => c.subarray(a1 - a0)), a1);
+      }
+      if (Number(m.ripeti || 0) > 1) {
+        const k = Number(m.ripeti), q = S(bat / 8 * conv);
+        let passo = Math.max(q, Math.round((a1 - a0) / q) * q);
+        if (!voce) passo = Math.max(256, Math.floor((a1 - a0) / k));
+        zero(a0, a0 + passo * k);
+        const pp = pz.map((c) => c.slice(0, passo));
+        for (let j = 0; j < k; j++) metti(dissolvi(pp, 0.002, 0.008), a0 + j * passo);
+      }
+      if (m.sposta) { const dd = S(Number(m.sposta) * bat / 4 * conv); zero(a0, a1); metti(dissolvi(pz, 0.004, 0.008), a0 + dd); }
+    }
+    return nuovoBuffer(ch, sr);
+  }
+  // effetti su una sola parola/colpo: si passa il pezzetto negli stessi effetti dell'ascolto, fuori tempo reale
+  async function effettiPezzo(pz, sr, effetti, bat) {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const oc = new OAC(pz.length, pz[0].length, sr);
+    const b = oc.createBuffer(pz.length, pz[0].length, sr); pz.forEach((c, i) => b.copyToChannel(c, i));
+    const s0 = oc.createBufferSource(); s0.buffer = b;
+    const catena = EF.catena(oc, effetti, { bat, t0: 0, t1: pz[0].length / sr });
+    s0.connect(catena.ingresso); catena.uscita.connect(oc.destination); s0.start(0);
+    const r = await oc.startRendering();
+    return canaliDi(r).map((c) => c.slice());
+  }
+  // Appena si apre lo Studio si scaricano in sottofondo i pezzi di tutto il progetto (3 alla volta),
+  // poi si preparano alla velocità e nella tonalità del mix, così il ▶ parte subito.
   async function prepara() {
     const lista = [];
-    prog.blocchi.forEach((b) => b.parti.forEach((p) => { const f = finestra(p); if (f) lista.push([p.brano, p.parte, f]); }));
+    prog.blocchi.forEach((bl) => bl.parti.forEach((p) => { const f = finestra(p); if (f && !p.muto) lista.push({ bl, p, f }); }));
     let i = 0;
-    const lavora = async () => { while (i < lista.length && stillHere()) { const [b, pt, f] = lista[i++]; await carica(b, pt, f).catch(() => {}); } };
+    const lavora = async () => { while (i < lista.length && stillHere()) { const l = lista[i++]; await carica(l.p.brano, l.p.parte, l.f).catch(() => {}); } };
     await Promise.all([lavora(), lavora(), lavora()]);
+    for (const l of lista) { if (!stillHere()) break; await pronto(l).catch(() => {}); }
   }
   let ascolto = false;
   function ferma() {
@@ -236,7 +364,7 @@ export async function apriStudio(ctx, prog) {
     if (!lavori.length) { toast('Qui non c\'è niente da ascoltare'); return; }
     const pb = document.getElementById('st-play');
     if (pb) { pb.textContent = '⏳'; pb.classList.add('carica'); }
-    const promesse = lavori.map((l) => carica(l.p.brano, l.p.parte, l.f));
+    const promesse = lavori.map((l) => pronto(l));
     const primi = lavori.map((l, i) => (l.primo ? promesse[i].catch(() => null) : null)).filter(Boolean);
     await Promise.race([Promise.all(primi), new Promise((r) => setTimeout(r, 6000))]);
     if (mia !== sessione) return;
@@ -262,8 +390,9 @@ export async function apriStudio(ctx, prog) {
       bus.set(l.bl.id, ch);
       return ch;
     };
-    const metti = (l, buf) => {
-      if (mia !== sessione || !buf) return;
+    const metti = (l, pr) => {
+      if (mia !== sessione || !pr?.buf) return;
+      const buf = pr.buf;
       const d = det[l.p.brano]; const pz = pezzoDi(l.p); if (!d || !pz) return;
       const r = rapporto(d.bpm, bpm);
       const v = l.bl.velocita || 1;                                 // sezione più lenta/veloce
@@ -283,13 +412,11 @@ export async function apriStudio(ctx, prog) {
       }
       const dest = catene.get(l).ingresso;
       const chop = eff.some((x) => x.tipo === 'chop');
-      const mod = [...(l.p.parole || []), ...(l.p.colpi || [])].filter((m) => m.muto || (m.volume != null && m.volume !== 1));
       for (let k = 0; ; k++) {
         const base = k * lung - salta;
         if (base >= (fin - e) * bat - 0.05) break;
         if (k && l.p.ripeti === false) break;
         let tS = e * bat + base + sposta + (pz.da - tb) / r;          // secondi del materiale dall'inizio della sezione
-        const tDa = ora + l.t0 + tS / v;                              // quando cade l'inizio del pezzo
         let durS = Math.min((pz.a - pz.da + 0.3) / r, fin * bat - tS);
         let off = pz.da - l.f.da;
         if (tS < e * bat) { const cut = e * bat - tS; off += cut * r; durS -= cut; tS = e * bat; }
@@ -302,17 +429,10 @@ export async function apriStudio(ctx, prog) {
         if (dur <= 0.02) continue;
         const s0 = c.createBufferSource();
         s0.buffer = buf;
-        s0.playbackRate.value = r * v;                         // (sul telefono cambia un po' anche il tono: il remix vero no)
-        if (mod.length) {                                       // parole e colpi spenti o col volume cambiato
-          const g = c.createGain(); s0.connect(g); g.connect(dest);
-          for (const m of mod) {
-            const a0 = tDa + (m.da - pz.da) / r / v, a1 = tDa + (m.a - pz.da) / r / v;
-            if (a1 < c.currentTime) continue;
-            g.gain.setValueAtTime(m.muto ? 0 : m.volume, Math.max(c.currentTime, a0));
-            g.gain.setValueAtTime(1, Math.max(c.currentTime, a1));
-          }
-        } else s0.connect(dest);
-        if (chop) { s0.loop = true; s0.loopStart = off; s0.loopEnd = off + bat / 8 * r; }
+        s0.playbackRate.value = pr.p;                          // il pezzo è già alla velocità del mix: qui resta solo il tono
+        s0.connect(dest);
+        off *= pr.a;                                            // (secondi del brano -> secondi del pezzo rifatto)
+        if (chop) { s0.loop = true; s0.loopStart = off; s0.loopEnd = off + bat / 8 * r * pr.a; }
         s0.start(quando, Math.max(0, off));
         s0.stop(quando + dur);
         suonano.push(s0);
@@ -360,7 +480,7 @@ export async function apriStudio(ctx, prog) {
         <h4>Base del DJ AI sotto al mix</h4><div class="chips">
           <button class="chip ${!prog.stile ? 'on' : ''}" data-stile="">Nessuna</button>
           ${Object.keys(ctx.ritmi).map((g) => `<button class="chip ${prog.stile === g ? 'on' : ''}" data-stile="${g}">${esc(ctx.nomeStile(g))}</button>`).join('')}</div>
-        <p class="muted small-text">La base del DJ AI e il cambio di tonalità si sentono nel remix finale fatto dal PC.</p>
+        <p class="muted small-text">Velocità e tonalità si sentono già giuste anche qui; la base del DJ AI si sente nel remix finale fatto dal PC.</p>
         <div class="row"><button class="primary" data-x>Fatto</button></div>`;
     };
     dis();
@@ -1004,7 +1124,7 @@ export async function apriStudio(ctx, prog) {
           <button class="s3-big" data-taglia="nome">✏️<small>Nome della sezione</small></button>
           <button class="s3-big" data-taglia="vuota">＋<small>Sezione vuota dopo</small></button></div>
         <h4>Velocità</h4><div class="chips">${[0.5, 0.75, 1, 1.25, 1.5, 2].map((x) => `<button class="chip ${Math.abs(v - x) < 0.02 ? 'on' : ''}" data-vel="${x}">${x === 1 ? 'Normale' : (x < 1 ? '🐢 ' : '🐇 ') + '×' + x}</button>`).join('')}</div>
-        <p class="muted small-text">Anche con due dita: allarga = più lento, stringi = più veloce. Il tono resta uguale nel remix.</p>
+        <p class="muted small-text">Anche con due dita: allarga = più lento, stringi = più veloce. Il tono resta uguale.</p>
         ${p0 ? `<h4>${PARTI[p0.parte][1]}: che pezzo della canzone usa</h4><div class="chips">
           ${d.ritornello ? `<button class="chip" data-pz="ritornello">🔁 Ritornello</button>` : ''}${(d.strofe || []).map((x, i) => `<button class="chip" data-pz="strofa${i + 1}">Strofa ${i + 1}</button>`).join('')}<button class="chip" data-pz="tutto">Dall'inizio</button></div>
           <h4>Sposta ${PARTI[p0.parte][1].toLowerCase()} di poco</h4><div class="row"><button class="small" data-sposta="-1">◀ ¼ di battito</button><b>${(p0.sposta || 0) > 0 ? '+' : ''}${p0.sposta || 0}</b><button class="small" data-sposta="1">¼ di battito ▶</button></div>` : '<p class="muted small-text">Per cambiare il pezzo di una parte, trascina il dito di lato sulla sua onda.</p>'}`;
@@ -1391,6 +1511,9 @@ export async function apriStudio(ctx, prog) {
     s3.addEventListener('selectstart', (ev) => { if (!ev.target.closest('input, textarea')) ev.preventDefault(); });
   }
 
+  // per le prove: come sono stati preparati i pezzi (durata, tono, tempo di calcolo)
+  window.__s3pronti = async () => { const out = []; let acc = 0; for (const bl of prog.blocchi) { for (const p of bl.parti) { const f = finestra(p); if (!f || p.muto) continue; const t = performance.now(); const pr = await pronto({ bl, p, f }); const o = await carica(p.brano, p.parte, f); out.push({ parte: p.parte, battuta: acc, v: bl.velocita || 1, semi: semitoniDi(p), p: +pr.p.toFixed(4), a: +pr.a.toFixed(4), durOrig: +o.duration.toFixed(3), dur: +pr.buf.duration.toFixed(3), ms: Math.round(performance.now() - t), mod: (p.parole || []).length + (p.colpi || []).length, worker: !!lavoratore }); } acc += bl.battute; } return out; };
+  window.__s3prepara = () => prepara();
   window.__s3eventi = () => { if (!fuoco || !L) return []; const r = L.righe.find((x) => x.k === fuoco); return eventiCorsia(fuoco).filter((e) => !e.nota && e.x0 >= L.va && e.x1 <= L.vb).map((e) => ({ x: L.xDi((e.x0 + e.x1) / 2), y: r.y + r.h - 14, p: e.ev.p || 'colpo', chiave: e.chiave })); };
   salvaLocale(prog);
   ridisegna();
