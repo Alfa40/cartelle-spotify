@@ -367,7 +367,6 @@ def parte_leggera(bid: str, parte: str) -> Path | None:
 
 def pezzo_leggero(bid: str, parte: str, da: float, a: float) -> Path | None:
     """Solo il pezzo che serve (es. i 15 secondi del ritornello), mono e leggero: si scarica in un attimo."""
-    from motore import stem
     b = next((x for x in libreria.leggi_indice() if x["id"] == bid), None)
     if not b:
         return None
@@ -377,18 +376,33 @@ def pezzo_leggero(bid: str, parte: str, da: float, a: float) -> Path | None:
     cart = ANTEPRIME / "pezzi"
     cart.mkdir(parents=True, exist_ok=True)
     f = cart / f"{bid}.{parte}.{da:.2f}-{a:.2f}.m4a"
-    if not f.exists():
-        if parte == "mix":
-            sorgente = libreria.percorso(b)
-        else:
-            stem.separa(b)
-            sorgente = stem.cartella(b) / f"{parte}.flac"
-        tmp = f.with_suffix(".tmp.m4a")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{da:.3f}", "-to", f"{a:.3f}", "-i", str(sorgente),
-                        "-ac", "1", "-c:a", "aac", "-b:a", "80k", "-movflags", "+faststart", str(tmp)],
-                       check=True, creationflags=NASCOSTO)
-        tmp.replace(f)
+    with _blocco_file(f):                 # due richieste uguali insieme: la seconda aspetta la prima
+        if not f.exists():
+            _crea_pezzo(b, parte, da, a, f)
     return f
+
+
+_BLOCCHI: dict = {}
+_BLOCCHI_LOCK = threading.Lock()
+
+
+def _blocco_file(f: Path):
+    with _BLOCCHI_LOCK:
+        return _BLOCCHI.setdefault(str(f), threading.Lock())
+
+
+def _crea_pezzo(b: dict, parte: str, da: float, a: float, f: Path) -> None:
+    from motore import stem
+    if parte == "mix":
+        sorgente = libreria.percorso(b)
+    else:
+        stem.separa(b)
+        sorgente = stem.cartella(b) / f"{parte}.flac"
+    tmp = f.with_suffix(f".{threading.get_ident()}.tmp.m4a")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{da:.3f}", "-to", f"{a:.3f}", "-i", str(sorgente),
+                    "-ac", "1", "-c:a", "aac", "-b:a", "80k", "-movflags", "+faststart", str(tmp)],
+                   check=True, creationflags=NASCOSTO)
+    tmp.replace(f)
 
 
 # ---------------------------------------------------------------- web

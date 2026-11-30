@@ -174,14 +174,18 @@ class Studio:
 
     def monta(self, finalizza: bool = True) -> np.ndarray:
         bl_list = self.prog["blocchi"]
-        tot = sum(int(bl["battute"]) for bl in bl_list)
+        tot = sum(float(bl["battute"]) for bl in bl_list)   # le sezioni possono finire a ¼ di battuta
         out = np.zeros((2, _s((tot + 2) * self.bat)), dtype=np.float32)
         tipi, radici = [], []
         inizio = 0
         for bl in bl_list:
-            n = int(bl["battute"])
-            tipi += [bl.get("base", "pieno")] * n
-            blocco = np.zeros((2, _s((n + 2) * self.bat)), dtype=np.float32)
+            n = float(bl["battute"])
+            nb = round(inizio + n) - round(inizio)       # battute intere che toccano a questa sezione (per la base)
+            tipi += [bl.get("base", "pieno")] * nb
+            # velocità della sezione: si suonano n*v battute di materiale e poi si stirano su n battute (tono uguale)
+            v = float(bl.get("velocita", 1) or 1)
+            ns = n * v
+            blocco = np.zeros((2, _s((ns + 2) * self.bat)), dtype=np.float32)
             rad_blocco = None
             for pt in bl.get("parti", []):
                 if pt.get("muto") or not pt.get("brano"):
@@ -194,15 +198,23 @@ class Studio:
                     dv = vc.analizza_voce(b, a)
                     q = (a["battuta"] / r) / self.bat
                     rad_blocco = [dv["radici"][min(len(dv["radici"]) - 1, pz["inizio"] + int((i % max(1, round(pz["battute"] * q))) / q))]
-                                  if dv["radici"] else None for i in range(n)]
+                                  if dv["radici"] else None for i in range(nb)]
                 # dove suona nel blocco: entra dopo "entra" battute, dura "per" battute, spostata di "sposta" quarti
                 entra = max(0.0, float(pt.get("entra", 0) or 0))
-                per = float(pt.get("per") or 0) or (n - entra)
-                if entra >= n:
+                per = float(pt.get("per") or 0) or (ns - entra)
+                if entra >= ns:
                     continue
-                traccia = np.zeros_like(blocco)
-                fin = min(n, entra + per)
-                self._metti(traccia, y, a, r, pz, fin - entra, pt, inizio_s=entra * self.bat)
+                fin = min(ns, entra + per)
+                # "salta": il pezzo riprende da dove era arrivato (sezione tagliata in due)
+                salta = max(0.0, float(pt.get("salta", 0) or 0))
+                if salta:
+                    tmp = np.zeros((2, blocco.shape[1] + _s(salta * self.bat)), dtype=np.float32)
+                    self._metti(tmp, y, a, r, pz, fin - entra + salta, pt, inizio_s=entra * self.bat)
+                    traccia = fx.adatta(tmp[:, _s(salta * self.bat):], blocco.shape[1])
+                    traccia[:, :_s(entra * self.bat)] = 0
+                else:
+                    traccia = np.zeros_like(blocco)
+                    self._metti(traccia, y, a, r, pz, fin - entra, pt, inizio_s=entra * self.bat)
                 sposta = float(pt.get("sposta", 0) or 0) * self.bat / 4
                 if sposta:
                     traccia = np.roll(traccia, _s(sposta), axis=1)
@@ -210,7 +222,9 @@ class Studio:
                 if pt.get("pan"):
                     traccia = fx.panning(traccia, float(pt["pan"]))
                 fx.metti(blocco, traccia, 0, float(pt.get("volume", 1.0)))
-            radici += rad_blocco or [None] * n
+            radici += rad_blocco or [None] * nb
+            if abs(v - 1) > 1e-3:
+                blocco = fx.adatta(fx.stira(blocco, v), _s((n + 2) * self.bat))
             blocco = self._effetti(blocco, bl.get("effetti", []), zona=(0, n * self.bat))
             blocco = self._suoni_e_transizione(blocco, bl, n)
             fx.metti(out, blocco, _s(inizio * self.bat), float(bl.get("volume", 1.0)))
@@ -223,14 +237,14 @@ class Studio:
             vol = np.ones(beat.shape[1], dtype=np.float32)
             pos = 0
             for bl in bl_list:
-                n = int(bl["battute"])
+                n = float(bl["battute"])
                 vol[_s(pos * self.bat):_s((pos + n) * self.bat)] = float(bl.get("vol_base", 0.9))
                 pos += n
             fx.metti(out, beat * vol[None, :beat.shape[1]], 0)
             # riser sulle salite, colpo sui drop
             pos = 0
             for i, bl in enumerate(bl_list):
-                n = int(bl["battute"])
+                n = float(bl["battute"])
                 if bl.get("base") == "build":
                     fx.metti(out, fx.catena(suoni.riser(n * self.bat), fx.LowpassFilter(7000)), _s(pos * self.bat), 0.45)
                 elif bl.get("base") == "pieno" and i and bl_list[i - 1].get("base") in ("build", "pausa"):
@@ -247,7 +261,7 @@ class Studio:
         da = pz["da"] - (0.08 if pt.get("parte") == "vocals" else 0)
         lung = pz["battute"] * q * self.bat
         fine_s = n * self.bat
-        fini = pz.get("fini") or []
+        fini = [] if pt.get("netto") else (pz.get("fini") or [])   # "netto": continua nella sezione dopo, si taglia al bordo
         vol = 1.0
         effetti = pt.get("effetti", [])
         if any(e.get("tipo") == "chop" for e in effetti):
@@ -312,6 +326,11 @@ class Studio:
             if m.get("tono"):
                 pezzo = fx.adatta(fx.stira(pezzo, 1.0, float(m["tono"]), voce=pt.get("parte") == "vocals"), a1 - a0)
                 seg[:, a0:a1] = pezzo
+            if m.get("velocita") and abs(float(m["velocita"]) - 1) > 1e-3:   # parola/colpo più lento o più veloce
+                pezzo = fx.stira(pezzo, float(m["velocita"]), voce=pt.get("parte") == "vocals")
+                seg[:, a0:a1] = 0
+                fx.metti(seg, fx.dissolvi(pezzo, 0.004, 0.01), a0)
+                pezzo = fx.adatta(pezzo, a1 - a0)
             if m.get("effetti"):
                 coda = _s(2 * self.bat / 4)
                 wet = self._effetti(np.concatenate([pezzo, np.zeros((2, coda), dtype=np.float32)], axis=1), m["effetti"])
