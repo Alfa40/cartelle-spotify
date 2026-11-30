@@ -765,3 +765,7 @@ body.s3-attivo #toast { top: auto; bottom: calc(env(safe-area-inset-bottom) + 92
 .pann-testa.aperto .pann-frec { transform: rotate(180deg); }
 .pann-corpo { margin-top: 10px; }
 .st-cassetto .st-canzone .row-link .txt { min-width: 0; }
+.nm-num { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: var(--chip, rgba(127,127,127,.15)); opacity: .7; }
+.nm-num.on { background: var(--accent, #14a38b); color: #fff; opacity: 1; }
+li.nm-scelto { outline: 2px solid var(--accent, #14a38b); outline-offset: -2px; border-radius: 14px; }
+#nm-q { margin-top: 6px; }

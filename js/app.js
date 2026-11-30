@@ -1,15 +1,15 @@
-import * as auth from './auth.js?v=32';
-import * as api from './api.js?v=32';
-import * as folders from './folders.js?v=32';
-import * as lib from './library.js?v=32';
-import * as crit from './criteria.js?v=32';
-import * as catalog from './catalog.js?v=32';
-import * as tags from './tags.js?v=32';
-import { ICONS } from './icons.js?v=32';
-import * as dj from './dj.js?v=32';
-import * as spesa from './spesa.js?v=32';
-import * as studio from './studio.js?v=32';
-import { elencoBrani } from './brani.js?v=32';
+import * as auth from './auth.js?v=33';
+import * as api from './api.js?v=33';
+import * as folders from './folders.js?v=33';
+import * as lib from './library.js?v=33';
+import * as crit from './criteria.js?v=33';
+import * as catalog from './catalog.js?v=33';
+import * as tags from './tags.js?v=33';
+import { ICONS } from './icons.js?v=33';
+import * as dj from './dj.js?v=33';
+import * as spesa from './spesa.js?v=33';
+import * as studio from './studio.js?v=33';
+import { elencoBrani } from './brani.js?v=33';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1374,23 +1374,34 @@ async function showStudio(id) {
 async function nuovoMix() {
   const scelti = [];
   let stile = null;
-  const s = sheet('<div id="nm"></div>');
+  // stesso elenco di "Scegli il brano" (generi, filtri, divisi per genere); si toccano le canzoni nell'ordine
+  const s = sheet(`<div id="nm"><h3>🎚️ Nuovo mix</h3>
+    <p class="muted small-text">Scegli le canzoni nell'ordine: dalla prima prendo la voce, dalle altre batteria, basso e resto. Poi cambi tutto come vuoi.</p>
+    <div id="nm-scelte"></div>
+    <input id="nm-q" placeholder="Cerca titolo o artista…" autocomplete="off">
+    <div id="nm-lista"></div>
+    <h4>Base del DJ AI (facoltativa)</h4><div class="chips" id="nm-stili"></div>
+    <textarea id="nm-nota" rows="2" placeholder="Idee per Claude (facoltativo): es. drop lungo, voce a raffica nella salita"></textarea>
+    <div class="row"><button class="ghost" data-nm="zero">Da zero</button><button class="primary" data-nm="bozza" disabled>✨ Fammi una bozza</button></div></div>`);
   const box = s.el.querySelector('#nm');
+  const q = box.querySelector('#nm-q');
+  const titolo = (id) => dj.cached.brani().find((b) => b.id === id)?.titolo || id;
+  const { draw } = elencoBrani({ el: box.querySelector('#nm-lista'), esc, hue, brani: () => dj.cached.brani(), cerca: () => q.value, genereModificabile: false,
+    riga: (b, testa) => { const i = scelti.indexOf(b.id); return `<li class="tap ${i >= 0 ? 'nm-scelto' : ''}" data-nb="${esc(b.id)}">${testa}<span class="nm-num ${i >= 0 ? 'on' : ''}">${i >= 0 ? i + 1 : '+'}</span></li>`; } });
   const dis = () => {
-    box.innerHTML = `<h3>🎚️ Nuovo mix</h3>
-      <p class="muted small-text">Scegli le canzoni nell'ordine: dalla prima prendo la voce, dalle altre batteria, basso e resto. Poi cambi tutto come vuoi.</p>
-      <div class="chips nm-brani">${dj.cached.brani().map((b) => { const i = scelti.indexOf(b.id); return `<button class="chip ${i >= 0 ? 'on' : ''}" data-nb="${esc(b.id)}">${i >= 0 ? `${i + 1}. ` : ''}${esc(b.titolo)}</button>`; }).join('')}</div>
-      <h4>Base del DJ AI (facoltativa)</h4><div class="chips"><button class="chip ${!stile ? 'on' : ''}" data-ns="">Nessuna</button>
-        ${Object.keys(RITMI).map((g) => `<button class="chip ${stile === g ? 'on' : ''}" data-ns="${g}">${NOMI_STILE[g]}</button>`).join('')}</div>
-      <textarea id="nm-nota" rows="2" placeholder="Idee per Claude (facoltativo): es. drop lungo, voce a raffica nella salita"></textarea>
-      <div class="row"><button class="ghost" data-nm="zero">Da zero</button><button class="primary" data-nm="bozza" ${scelti.length ? '' : 'disabled'}>✨ Fammi una bozza</button></div>`;
+    box.querySelector('#nm-scelte').innerHTML = scelti.length ? `<h4>Scelte</h4><div class="chips">${scelti.map((id, i) => `<button class="chip on" data-nb="${esc(id)}">${i + 1}. ${esc(titolo(id))}${i === 0 ? ' 🎤' : ''} ✕</button>`).join('')}</div>` : '';
+    box.querySelector('#nm-stili').innerHTML = `<button class="chip ${!stile ? 'on' : ''}" data-ns="">Nessuna</button>
+        ${Object.keys(RITMI).map((g) => `<button class="chip ${stile === g ? 'on' : ''}" data-ns="${g}">${NOMI_STILE[g]}</button>`).join('')}`;
+    box.querySelector('[data-nm="bozza"]').disabled = !scelti.length;
+    draw();
   };
+  q.addEventListener('input', draw);
   dis();
   box.addEventListener('click', async (ev) => {
     const nb = ev.target.closest('[data-nb]');
-    if (nb) { const id = nb.dataset.nb; const i = scelti.indexOf(id); i >= 0 ? scelti.splice(i, 1) : scelti.push(id); const nota = box.querySelector('#nm-nota').value; dis(); box.querySelector('#nm-nota').value = nota; return; }
+    if (nb) { const id = nb.dataset.nb; const i = scelti.indexOf(id); i >= 0 ? scelti.splice(i, 1) : scelti.push(id); dis(); return; }
     const ns = ev.target.closest('[data-ns]');
-    if (ns) { stile = ns.dataset.ns || null; const nota = box.querySelector('#nm-nota').value; dis(); box.querySelector('#nm-nota').value = nota; return; }
+    if (ns) { stile = ns.dataset.ns || null; dis(); return; }
     const a = ev.target.closest('[data-nm]')?.dataset.nm;
     if (!a) return;
     if (a === 'zero') { const p = studio.progettoVuoto(); s.close(); location.hash = `#/studio/${p.id}`; localStorage.setItem('sp_studio_nuovo', JSON.stringify(p)); return; }
