@@ -2,9 +2,9 @@
 // gesti per accendere/spegnere, scegliere tratti, volume, velocità, ripetere e lavorare su ogni parola o colpo.
 // L'ascolto sul telefono usa le parti leggere scaricate dal PC; il remix vero lo fa il PC con "Crea".
 
-import * as EF from './effetti.js?v=34';
-import * as ST from './stira.js?v=34';
-import { elencoBrani } from './brani.js?v=34';
+import * as EF from './effetti.js?v=35';
+import * as ST from './stira.js?v=35';
+import { elencoBrani } from './brani.js?v=35';
 
 const LS_PROG = 'sp_studio_progetti';
 const PARTI = { vocals: ['🎤', 'Voce'], drums: ['🥁', 'Batteria'], bass: ['🎸', 'Basso'], other: ['🎹', 'Resto'], mix: ['💿', 'Brano intero'] };
@@ -60,7 +60,7 @@ export const progettoVuoto = () => ({
 // ---------------------------------------------------------------- Studio
 // Tutta la canzone in una schermata: il mare (ogni parte è uno strato, la cresta è il mix) e in basso il righello
 // con sezioni e battute. Gesti (uguali dappertutto):
-//   tocco = accendi/spegni · trascina di lato = scegli un tratto (con lente) · trascina su/giù = volume
+//   tocco = scegli la parte (poi ▶ fa sentire solo quella) · trascina di lato = scegli un tratto (con lente) · trascina su/giù = volume
 //   due dita = più lento / più veloce · doppio tocco = ripeti il tratto · tieni premuto = dettaglio (parole, colpi)
 // In basso la barra di icone grandi apre un comando alla volta.
 export async function apriStudio(ctx, prog) {
@@ -205,7 +205,7 @@ export async function apriStudio(ctx, prog) {
     const qui = () => Promise.resolve(op === 'trasponi' ? ST.trasponi(canali, sr, x, ms) : ST.stira(canali, sr, x, ms));
     if (lavoratore === null) {
       try {
-        lavoratore = new Worker(new URL('./stira.js?v=34', import.meta.url), { type: 'module' });
+        lavoratore = new Worker(new URL('./stira.js?v=35', import.meta.url), { type: 'module' });
         lavoratore.onmessage = (ev) => { const a = attesi.get(ev.data.id); attesi.delete(ev.data.id); if (a) { if (ev.data.errore) a[1](new Error(ev.data.errore)); else a[0](ev.data.canali); } };
         lavoratore.onerror = () => { lavoratore = false; attesi.forEach(([, no]) => no(new Error('worker'))); attesi.clear(); };
       } catch { lavoratore = false; }
@@ -246,7 +246,7 @@ export async function apriStudio(ctx, prog) {
     const conv = p / v;
     const kf = kb + '|' + (mods.note.length || mods.ev.length ? JSON.stringify([mods, l.p.parte === 'vocals', bat.toFixed(4), conv.toFixed(4)]) : '');
     if (finiti.has(kf)) { const x = finiti.get(kf); finiti.delete(kf); finiti.set(kf, x); return x; }
-    const giro = carica(l.p.brano, l.p.parte, l.f);
+    const giro = carica(l.p.brano, l.p.parte, l.f); giro.catch(() => {});   // PC spento: niente errori in giro, ci pensa chi suona
     let base = basi.get(kb);
     if (!base) {
       base = ricorda(basi, kb, giro.then(async (buf) => {
@@ -340,7 +340,9 @@ export async function apriStudio(ctx, prog) {
     if (pb) { pb.textContent = '▶'; pb.classList.remove('carica'); }
   }
   // Ascolta da "da" ad "a" (battute del mix). lista/soloParte servono per ascoltare una parte da sola (cassetto).
-  async function suona({ da = 0, a = null, lista = null, soloParte = null } = {}) {
+  // parte da sentire da sola: quella vista da vicino o quella scelta (null = tutto il mix)
+  const parteSola = () => fuoco || corsiaSel;
+  async function suona({ da = 0, a = null, lista = null, soloParte = null, corsia = lista || soloParte ? null : parteSola() } = {}) {
     ferma();
     const mia = sessione;
     ascolto = true;
@@ -355,13 +357,14 @@ export async function apriStudio(ctx, prog) {
       for (const bl of blocchi) {
         if (acc + bl.battute > da + 1e-6 && acc < fine) {
           for (const p of bl.parti) {
-            if ((p.muto && !soloParte) || (soloParte && p !== soloParte)) continue;
+            if ((p.muto && !soloParte && !corsia) || (soloParte && p !== soloParte) || (corsia && !diCorsia(corsia)(p))) continue;
             const f = finestra(p);
             if (f) lavori.push({ bl, p, t0: acc * bat, f, primo: acc <= da + 1e-6 });
           }
         }
         acc += bl.battute;
       } }
+    window.__s3lavori = lavori.map((l) => l.p.brano + '|' + l.p.parte);   // per le prove: cosa sta suonando
     if (!lavori.length) { toast('Qui non c\'è niente da ascoltare'); return; }
     const pb = document.getElementById('st-play');
     if (pb) { pb.textContent = '⏳'; pb.classList.add('carica'); }
@@ -943,8 +946,8 @@ export async function apriStudio(ctx, prog) {
     const el = document.getElementById('s3-stato');
     const [a, b] = sel ? [sel.a, sel.b] : [0, totale()];
     const parte = corsiaSel ? `${PARTI[corsiaSel.split('|')[1]][0]} ${PARTI[corsiaSel.split('|')[1]][1]} di “${esc(titolo(corsiaSel.split('|')[0]))}”` : 'tutte le parti';
-    let t = sel ? `<b>${descrivi(a, b)}</b> · ${parte}` : `<span class="muted">Tutta la canzone · trascina il dito di lato per scegliere un tratto</span>`;
-    if (fuoco) t = `<b>🔍 ${PARTI[fuoco.split('|')[1]][1]}</b> da vicino${selN.size ? ` · <b>${selN.size} scelti</b>` : ' · tocca una parola o un colpo'}`;
+    let t = sel ? `<b>${descrivi(a, b)}</b> · ${parte}${corsiaSel ? ' · ▶ solo questa' : ''}` : `<span class="muted">Tutta la canzone · trascina il dito di lato per scegliere un tratto</span>`;
+    if (fuoco) t = `<b>🔍 ${PARTI[fuoco.split('|')[1]][1]}</b> da vicino · ▶ solo questa${selN.size ? ` · <b>${selN.size} scelti</b>` : ' · tocca una parola o un colpo'}`;
     el.innerHTML = `<span class="s3-stato-t">${t}</span>${fuoco ? '<button class="s3-x" data-azione="vista-sx" aria-label="Più indietro">◀</button><button class="s3-x" data-azione="vista-dx" aria-label="Più avanti">▶</button><button class="chip" data-azione="esci-fuoco">Esci</button>' : ''}${sel || corsiaSel || selN.size ? '<button class="s3-x" data-azione="desel" aria-label="Togli la scelta">✕</button>' : ''}`;
   }
   function disegnaBarra() {
@@ -1466,7 +1469,15 @@ export async function apriStudio(ctx, prog) {
     if (az === 'esci') { ferma(); document.body.classList.remove('s3-attivo'); location.hash = '#/remix'; }
     if (az === 'menu') apriMenu();
     if (az === 'crea') crea();
-    if (az === 'play') { if (staSuonando()) ferma(); else if (sel) suona({ da: sel.a, a: sel.b }); else suona({ da: testina >= totale() - 0.1 ? 0 : testina }); disegnaBarra(); }
+    if (az === 'play') {
+      if (staSuonando()) ferma();
+      else {
+        const k = parteSola();
+        if (k) toast(`🎧 Solo ${PARTI[k.split('|')[1]][1].toLowerCase()} di “${titolo(k.split('|')[0])}”`, 1400);
+        if (sel) suona({ da: sel.a, a: sel.b }); else suona({ da: testina >= totale() - 0.1 ? 0 : testina });
+      }
+      disegnaBarra();
+    }
     if (az === 'cassetto') apriCassetto();
     if (az === 'annulla') annulla();
     if (az === 'rifai') rifai();
@@ -1534,7 +1545,7 @@ export async function apriStudio(ctx, prog) {
           fuoco = fuoco === g.riga.k ? null : g.riga.k; selN.clear(); g.stato = 'fatto';
           if (fuoco) { const sp = Math.min(8, totale()); const c0 = Math.floor(g.bar0 - sp / 2); vista = { a: Math.max(0, c0), b: Math.max(0, c0) + sp }; } else vista = null;
           ridisegna(); toast(fuoco ? `🔍 Dettaglio: ${PARTI[fuoco.split('|')[1]][1]} — tocca le parole o i colpi` : 'Fuori dal dettaglio', 1600); }
-        else if (g.riga.tipo === 'onda') { g.stato = 'ascolto'; g.ascolto = true; suona({ da: snap(g.bar0, true) }); disegnaBarra(); }
+        else if (g.riga.tipo === 'onda') { g.stato = 'ascolto'; g.ascolto = true; suona({ da: snap(g.bar0, true), corsia: null }); disegnaBarra(); }
       }, 450);
     });
     cv.addEventListener('pointermove', (ev) => {
@@ -1633,9 +1644,12 @@ export async function apriStudio(ctx, prog) {
         corsiaSel = null; ridisegna(); return;
       }
       if (q.riga.tipo === 'corsia') {
-        if (dentro(q.riga)) { const e = eventoA(fuoco, q.bar0); if (e) { const v = !e.m.muto; conEventi([e], (m) => { m.muto = v || undefined; }, v ? `🔇 “${e.ev.p || 'colpo'}” spento` : `🔈 “${e.ev.p || 'colpo'}” acceso`); ultimoTap.fatto = true; } return; }
-        const [a, b] = zonaDi(q.bar0);
-        accendiSpegni(q.riga.k, a, b); ultimoTap.fatto = true;
+        // il tocco non accende né spegne più niente: sceglie (per spegnere ci sono Volume e Testo)
+        if (dentro(q.riga)) { const e = eventoA(fuoco, q.bar0); if (e) { if (selN.has(e.chiave)) selN.delete(e.chiave); else selN.add(e.chiave); disegna(); disegnaStato(); } return; }
+        const gr = gruppoA(q.bar0);
+        if (corsiaSel === q.riga.k && sel && Math.abs(sel.a - gr.da) < EPS && Math.abs(sel.b - gr.a) < EPS) { sel = null; corsiaSel = null; }
+        else { corsiaSel = q.riga.k; if (!sel || q.bar0 < sel.a - EPS || q.bar0 > sel.b + EPS) sel = { a: gr.da, b: gr.a }; }
+        ridisegna();
       }
     };
     cv.addEventListener('pointerup', fine);
