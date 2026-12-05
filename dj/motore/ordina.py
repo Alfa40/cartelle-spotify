@@ -80,6 +80,8 @@ def stato() -> dict:
             out[u] = {**x, "nt": 1}                 # anteprima non trovata: si ordina solo per genere/artista
         else:
             attesa += 1
+            if x.get("g"):
+                out[u] = x                          # il genere si sa già, lingua e mood ancora no
     return {"brani": out, "attesa": attesa, "senza_anteprima": senza, "totale": len(r)}
 
 
@@ -133,8 +135,65 @@ def _chiave(uri: str) -> str:
 
 
 def da_cercare() -> list[str]:
-    tr, ri = leggi(TROVATI), leggi(RISULTATI)
-    return [u for u in leggi(RICHIESTI) if u not in tr and u not in ri]
+    """Prima un brano per ogni artista (così il genere arriva presto per tutti), poi gli altri."""
+    tr, ri, r = leggi(TROVATI), leggi(RISULTATI), leggi(RICHIESTI)
+    visti = {r[u]["a"].lower() for u in tr if u in r}
+    primi, poi = [], []
+    for u in r:
+        if u in tr or u in ri:
+            continue
+        a = r[u]["a"].lower()
+        (poi if a in visti else primi).append(u)
+        visti.add(a)
+    return primi + poi
+
+
+# ---------------------------------------------------------------- Deezer (più veloce di iTunes: genere + anteprima)
+_generi_album: dict = {}
+
+
+def _deezer(path: str) -> dict | None:
+    for _ in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request("https://api.deezer.com/" + path, headers={"User-Agent": "Mozilla/5.0"}), timeout=20) as res:
+                d = json.loads(res.read().decode("utf-8", "replace"))
+            if isinstance(d, dict) and d.get("error"):
+                if d["error"].get("code") == 4:              # troppe richieste: pausa
+                    time.sleep(5)
+                    continue
+                return None
+            return d
+        except Exception:
+            time.sleep(3)
+    return None
+
+
+def _da_deezer(b: dict) -> dict | None:
+    """{preview, g} dal brano giusto su Deezer, o None."""
+    titolo, artista = _norm(b["t"]), _norm(b["a"])
+    crudo = re.sub(r"\s*[\(\[].*?[\)\]]", "", b["t"]).strip()
+    for q in (f'artist:"{b["a"]}" track:"{crudo}"', f"{b['a']} {titolo}"):
+        d = _deezer("search?" + urllib.parse.urlencode({"q": q, "limit": "10"}))
+        time.sleep(0.15)
+        meglio, punti = None, -9
+        for x in (d or {}).get("data", []):
+            rt, ra = _norm(x.get("title")), _norm((x.get("artist") or {}).get("name"))
+            if not rt or not (rt == titolo or rt.startswith(titolo) or titolo.startswith(rt)):
+                continue
+            if artista and not (artista in ra or ra in artista):
+                continue
+            diff = abs((x.get("duration") or 0) * 1000 - b.get("ms", 0)) / 1000 if b.get("ms") else 30
+            pt = (2 if rt == titolo else 1) + (2 if diff < 4 else 1 if diff < 15 else 0) + (1 if x.get("preview") else 0)
+            if pt > punti:
+                meglio, punti = x, pt
+        if meglio:
+            aid = (meglio.get("album") or {}).get("id")
+            if aid and aid not in _generi_album:
+                al = _deezer(f"album/{aid}") or {}
+                time.sleep(0.15)
+                _generi_album[aid] = [g.get("name", "") for g in (al.get("genres") or {}).get("data", [])]
+            return {"preview": meglio.get("preview") or "", "g": ", ".join(_generi_album.get(aid) or [])}
+    return None
 
 
 def scarica_prossime(quante: int = 10, log=print) -> int:
@@ -143,6 +202,22 @@ def scarica_prossime(quante: int = 10, log=print) -> int:
     fatte = 0
     for u in da_cercare()[:quante]:
         b = r[u]
+        dz = _da_deezer(b)
+        if dz and dz["preview"]:
+            voce = {"file": None, "g": dz["g"], "da": "deezer"}
+            f = ANTE / f"{_chiave(u)}.mp3"
+            try:
+                with urllib.request.urlopen(dz["preview"], timeout=30) as res:
+                    f.write_bytes(res.read())
+                voce["file"] = f.name
+            except Exception:
+                voce = None
+            if voce:
+                tr = leggi(TROVATI)
+                tr[u] = voce
+                scrivi(TROVATI, tr)
+                fatte += 1
+                continue
         ris = _cerca(f"{b['a']} {_norm(b['t'])}".strip())
         if ris is None:
             return fatte                               # iTunes non risponde: si riprova più tardi
@@ -153,7 +228,7 @@ def scarica_prossime(quante: int = 10, log=print) -> int:
                 break
             time.sleep(PAUSA)
             m = _migliore(b, _cerca(term, paese) or [])
-        voce = {"file": None, "g": (m or {}).get("primaryGenreName", "")}
+        voce = {"file": None, "g": (m or {}).get("primaryGenreName", "") or (dz or {}).get("g", "")}
         if m:
             f = ANTE / f"{_chiave(u)}.m4a"
             try:

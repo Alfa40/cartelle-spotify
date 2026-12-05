@@ -1,16 +1,16 @@
-import * as auth from './auth.js?v=41';
-import * as api from './api.js?v=41';
-import * as folders from './folders.js?v=41';
-import * as lib from './library.js?v=41';
-import * as crit from './criteria.js?v=41';
-import * as catalog from './catalog.js?v=41';
-import * as tags from './tags.js?v=41';
-import { ICONS } from './icons.js?v=41';
-import * as dj from './dj.js?v=41';
-import * as spesa from './spesa.js?v=41';
-import * as studio from './studio.js?v=41';
-import { elencoBrani } from './brani.js?v=41';
-import * as ordina from './ordina.js?v=41';
+import * as auth from './auth.js?v=42';
+import * as api from './api.js?v=42';
+import * as folders from './folders.js?v=42';
+import * as lib from './library.js?v=42';
+import * as crit from './criteria.js?v=42';
+import * as catalog from './catalog.js?v=42';
+import * as tags from './tags.js?v=42';
+import { ICONS } from './icons.js?v=42';
+import * as dj from './dj.js?v=42';
+import * as spesa from './spesa.js?v=42';
+import * as studio from './studio.js?v=42';
+import { elencoBrani } from './brani.js?v=42';
+import * as ordina from './ordina.js?v=42';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1923,7 +1923,7 @@ function disegnaOrdina(parti) {
   const nomePl = (p) => [ordina.genereNome(p[0]), senzaEmoji(ordina.linguaNome(p[1])), p[2] === ordina.ALTRI ? 'Altri artisti' : (radice.get(p[0])?.get(p[1])?.get(p[2])?.nome || ''), senzaEmoji(ordina.moodNome(p[3]))].join(' · ');
   const testa = document.getElementById('ord-testa');
   const statoPc = !dj.configured() ? 'Lingua e mood li capisce il PC del DJ AI: collegalo nella pagina DJ AI.'
-    : pc.totale ? `Il PC ha ascoltato ${pc.ascoltati} brani su ${pc.totale}${pc.senza ? ` · ${pc.senza} senza anteprima (prendono lingua e mood dall'artista)` : ''}${pc.attesa ? ` · ancora ${pc.attesa} da ascoltare, si aggiorna da solo` : ''}`
+    : pc.totale ? `${pc.attesa ? 'Generi in arrivo (prima un brano per artista). ' : ''}Il PC ha ascoltato ${pc.ascoltati} brani su ${pc.totale}${pc.senza ? ` · ${pc.senza} senza anteprima (prendono lingua e mood dall'artista)` : ''}${pc.attesa ? ` · ancora ${pc.attesa} da ascoltare, si aggiorna da solo` : ''}`
       : 'Il PC non ha ancora ascoltato niente: deve essere acceso (si aggiorna da solo).';
   const crumbs = nomi.slice(0, -1).map((n, i) => ` › <button class="link" data-vai="${i + 1}">${esc(n)}</button>`).join('');
   testa.innerHTML = liv === 0

@@ -1,6 +1,6 @@
 // Elenco dei brani della libreria del PC, uguale dappertutto ("Scegli il brano" e lo Studio):
 // generi in alto, filtri a comparsa (velocità, lingua, ritornello, artisti), brani divisi per genere.
-import * as tags from './tags.js?v=41';
+import * as tags from './tags.js?v=42';
 
 const FK = 'sp_dj_filtri';
 export const LINGUE = { it: '🇮🇹 Italiano', en: '🇬🇧 Inglese', pt: '🇧🇷 Portoghese', es: '🇪🇸 Spagnolo', fr: '🇫🇷 Francese', de: '🇩🇪 Tedesco' };

@@ -1,9 +1,9 @@
 // Ordina la tua musica in tante piccole playlist: genere → lingua → artista → mood.
-// - Genere: dai generi Spotify del primo artista (se mancano, dal genere che dà iTunes).
+// - Genere: dai generi Spotify del primo artista (Spotify spesso non li dà più: allora dal genere di Deezer/iTunes).
 // - Lingua e mood: il PC ascolta l'anteprima di 30 s di ogni brano (lingua con Whisper; energia, ritmo,
 //   tonalità…), qui si confrontano i brani tra loro. Senza anteprima si usa quello che vale per l'artista.
 // - Puoi correggere a mano lingua e mood di un brano (e il genere di un artista): vince sempre la tua scelta.
-import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=41';
+import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=42';
 
 const K = 'sp_ordina', KM = 'sp_ordina_mio';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -24,7 +24,7 @@ let cache = null;
 const dati = () => (cache ??= read(K, { d: {} }));
 export function salvaDalPC(st) {
   const d = {};
-  for (const [u, x] of Object.entries(st.brani || {})) d[u] = [x.lingua ?? null, x.g || '', x.nt || x.err ? 0 : 1, ...CAMPI.map((k) => (x[k] == null ? null : x[k]))];
+  for (const [u, x] of Object.entries(st.brani || {})) d[u] = [x.lingua ?? null, x.g || '', x.forte != null ? 1 : 0, ...CAMPI.map((k) => (x[k] == null ? null : x[k]))];
   cache = { d, attesa: st.attesa || 0, totale: st.totale || 0, senza: st.senza_anteprima || 0, quando: Date.now() };
   try { localStorage.setItem(K, JSON.stringify(cache)); } catch { /* telefono pieno: restano in memoria */ }
 }
@@ -48,7 +48,7 @@ export function scegliGenereArtista(id, fam) { const m = mio(); if (fam) m.a[id]
 const PRIORITA = ['drill', 'trap', 'neomelodico', 'smoothjazz', 'afro', 'latin', 'reggae', 'house', 'techno', 'metal', 'punk', 'lofi',
   'cantautori', 'funk', 'dance', 'electronic', 'rnb', 'rap', 'jazz', 'indie', 'rock', 'soundtrack', 'classical', 'gospel', 'blues', 'folk', 'pop'];
 const primo = (fams) => PRIORITA.find((f) => fams.includes(f)) || fams[0] || null;
-const EXTRA_IT = [[/alternativ/, 'indie'], [/colonn[ae] sonor|soundtrack/, 'soundtrack'], [/singer|cantautor/, 'cantautori'], [/r&b|soul/, 'rnb'], [/hip.?hop|rap/, 'rap']];
+const EXTRA_IT = [[/alternativ/, 'indie'], [/film|giochi|games/, 'soundtrack'], [/latin/, 'latin'], [/colonn[ae] sonor|soundtrack/, 'soundtrack'], [/singer|cantautor/, 'cantautori'], [/r&b|soul/, 'rnb'], [/hip.?hop|rap/, 'rap']];
 function daITunes(g) {
   const s = String(g || '').toLowerCase().replace(/[-_/]+/g, ' ');
   if (!s) return null;
