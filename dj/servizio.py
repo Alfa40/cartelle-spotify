@@ -218,6 +218,19 @@ def ordina_cerca() -> None:
             time.sleep(60)
 
 
+def ordina_controlla() -> None:
+    """Claude controlla genere e lingua di ogni artista (e i brani che fanno eccezione), a gruppi."""
+    from motore import ordina
+    time.sleep(90)
+    while True:
+        try:
+            if ordina._gruppi_controllo():
+                ordina.controlla_tutti(log=log)
+        except Exception as e:
+            log(f"Ordina (controllo): {str(e)[:200]}")
+        time.sleep(600)
+
+
 def ordina_ascolta() -> None:
     """Quando ci sono abbastanza anteprime (o non se ne cercano più), le ascolta tutte dalla coda dei lavori."""
     from motore import ordina
@@ -671,6 +684,7 @@ def main() -> None:
     threading.Thread(target=anteprime_mancanti, daemon=True).start()
     threading.Thread(target=ordina_cerca, daemon=True).start()
     threading.Thread(target=ordina_ascolta, daemon=True).start()
+    threading.Thread(target=ordina_controlla, daemon=True).start()
     try:
         libreria.aggiorna_generi()
     except Exception as e:

@@ -1,16 +1,16 @@
-import * as auth from './auth.js?v=43';
-import * as api from './api.js?v=43';
-import * as folders from './folders.js?v=43';
-import * as lib from './library.js?v=43';
-import * as crit from './criteria.js?v=43';
-import * as catalog from './catalog.js?v=43';
-import * as tags from './tags.js?v=43';
-import { ICONS } from './icons.js?v=43';
-import * as dj from './dj.js?v=43';
-import * as spesa from './spesa.js?v=43';
-import * as studio from './studio.js?v=43';
-import { elencoBrani } from './brani.js?v=43';
-import * as ordina from './ordina.js?v=43';
+import * as auth from './auth.js?v=44';
+import * as api from './api.js?v=44';
+import * as folders from './folders.js?v=44';
+import * as lib from './library.js?v=44';
+import * as crit from './criteria.js?v=44';
+import * as catalog from './catalog.js?v=44';
+import * as tags from './tags.js?v=44';
+import { ICONS } from './icons.js?v=44';
+import * as dj from './dj.js?v=44';
+import * as spesa from './spesa.js?v=44';
+import * as studio from './studio.js?v=44';
+import { elencoBrani } from './brani.js?v=44';
+import * as ordina from './ordina.js?v=44';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1925,9 +1925,10 @@ function disegnaOrdina(parti) {
   const statoPc = !dj.configured() ? 'Lingua e mood li capisce il PC del DJ AI: collegalo nella pagina DJ AI.'
     : pc.totale ? `${pc.attesa ? 'Generi in arrivo (prima un brano per artista). ' : ''}Il PC ha ascoltato ${pc.ascoltati} brani su ${pc.totale}${pc.senza ? ` · ${pc.senza} senza anteprima (prendono lingua e mood dall'artista)` : ''}${pc.attesa ? ` · ancora ${pc.attesa} da ascoltare, si aggiorna da solo` : ''}`
       : 'Il PC non ha ancora ascoltato niente: deve essere acceso (si aggiorna da solo).';
+  const statoClaude = pc.artisti ? (pc.controllati < pc.artisti ? `Claude ha controllato genere e lingua di ${pc.controllati} artisti su ${pc.artisti}.` : `Claude ha controllato tutti i ${pc.artisti} artisti ✓`) : '';
   const crumbs = nomi.slice(0, -1).map((n, i) => ` › <button class="link" data-vai="${i + 1}">${esc(n)}</button>`).join('');
   testa.innerHTML = liv === 0
-    ? `<h2>🗂️ La tua musica in ordine</h2><p class="muted small-text">${q.brani} brani in ${q.playlist} playlist: genere → lingua → artista → mood.</p><p class="muted small-text">${esc(statoPc)}</p>`
+    ? `<h2>🗂️ La tua musica in ordine</h2><p class="muted small-text">${q.brani} brani in ${q.playlist} playlist: genere → lingua → artista → mood.</p><p class="muted small-text">${esc(statoPc)}</p>${statoClaude ? `<p class="muted small-text">${esc(statoClaude)}</p>` : ''}`
     : `<p class="small-text crumbs"><button class="link" data-vai="0">Tutto</button>${crumbs}</p>
        <h2>${esc(nomi.at(-1))}</h2><p class="muted small-text">${q.brani} brani${liv < 4 ? ` · ${q.playlist} playlist` : ''}</p>
        <div class="row"><button class="primary" data-ord-play>▶ Casuale</button>

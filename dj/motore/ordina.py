@@ -59,17 +59,22 @@ def aggiungi(brani: list[dict]) -> int:
             continue
         if u not in r:
             nuovi += 1
-        r[u] = {"t": str(b["t"])[:200], "a": str(b.get("a", ""))[:120], "ms": int(b.get("ms") or 0)}
+        r[u] = {"t": str(b["t"])[:200], "a": str(b.get("a", ""))[:120], "ms": int(b.get("ms") or 0),
+                "aa": [str(x)[:120] for x in (b.get("aa") or [])][:8]}
     scrivi(RICHIESTI, r)
     return nuovi
 
 
 def stato() -> dict:
     """Per il telefono: i numeri di ogni brano già ascoltato e a che punto è il resto."""
-    r, tr, ri = leggi(RICHIESTI), leggi(TROVATI), leggi(RISULTATI)
+    r, tr, ri, co = leggi(RICHIESTI), leggi(TROVATI), leggi(RISULTATI), leggi(CONTROLLO)
     out, attesa, senza = {}, 0, 0
     for u in r:
         x = dict(ri.get(u) or {})
+        c = co.get((r[u].get("a") or "").lower())
+        if c:                                      # controllo di Claude: artista e, se serve, il singolo brano
+            e = c["b"].get(_norm(r[u]["t"]), {})
+            x.update({k: v for k, v in (("cg", e.get("g") or c.get("g")), ("cl", c.get("l")), ("cle", e.get("l")), ("ca", e.get("a"))) if v})
         t = tr.get(u)
         if t and t.get("g"):
             x["g"] = t["g"]
@@ -80,9 +85,11 @@ def stato() -> dict:
             out[u] = {**x, "nt": 1}                 # anteprima non trovata: si ordina solo per genere/artista
         else:
             attesa += 1
-            if x.get("g"):
+            if x.get("g") or x.get("cg"):
                 out[u] = x                          # il genere si sa già, lingua e mood ancora no
-    return {"brani": out, "attesa": attesa, "senza_anteprima": senza, "totale": len(r)}
+    artisti = {(b.get("a") or "").lower() for b in r.values()}
+    return {"brani": out, "attesa": attesa, "senza_anteprima": senza, "totale": len(r),
+            "controllati": len(artisti & set(co)), "artisti": len(artisti)}
 
 
 # ---------------------------------------------------------------- ricerca su iTunes (servizio)
@@ -370,3 +377,105 @@ def ascolta_tutte(log=print) -> int:
     if nuovi:
         ri = leggi(RISULTATI); ri.update(nuovi); scrivi(RISULTATI, ri)
     return fatte
+
+
+# ---------------------------------------------------------------- controllo con Claude (genere, lingua, artista)
+# Per ogni artista Claude decide genere e lingua principali (se non lo conosce bene cerca sul web) e segna i brani
+# che fanno eccezione: lingua diversa, genere molto diverso, oppure artista principale diverso dal primo nome
+# (es. album di produttori). Si fa a gruppi di artisti; i risultati restano in dati/ordina/controllo.json.
+CONTROLLO = CART / "controllo.json"
+GENERI = {"rap": "Rap / Hip hop", "trap": "Trap", "drill": "Drill", "pop": "Pop", "rnb": "R&B / Soul", "jazz": "Jazz",
+          "smoothjazz": "Smooth jazz", "funk": "Funk / Disco", "dance": "Dance / EDM", "house": "House", "techno": "Techno",
+          "electronic": "Elettronica", "latin": "Reggaeton / Latino", "afro": "Afro / Amapiano", "reggae": "Reggae / Dancehall",
+          "rock": "Rock", "metal": "Metal", "punk": "Punk / Emo", "indie": "Indie", "cantautori": "Cantautori",
+          "neomelodico": "Neomelodico", "lofi": "Lo-fi / Chill", "classical": "Classica", "soundtrack": "Colonne sonore",
+          "blues": "Blues", "folk": "Folk / Country", "gospel": "Gospel / Cristiana"}
+ISTRUZIONI_CONTROLLO = """Ti do degli artisti presi dalla libreria musicale di un utente italiano, con i loro brani.
+Per ogni artista decidi:
+- "g": il genere principale, uno di questi id: %(generi)s.
+  Sii preciso: trap e drill non sono "rap" generico; la musica napoletana neomelodica è "neomelodico".
+- "l": la lingua in cui canta di solito (codice ISO 639-1, es. it, en, es, pt, fr; "strum" se fa musica strumentale).
+- "c": quanto sei sicuro, da 1 (poco) a 3 (molto).
+- "b": SOLO i brani che fanno eccezione, con il titolo scritto esattamente come te lo do:
+  {"<titolo>": {"l": lingua SOLO se sai che il testo è cantato soprattutto in un'altra lingua (la lingua del titolo
+   non conta: tanti brani italiani hanno titoli in inglese o spagnolo), "g": genere se è molto diverso,
+   "a": nome dell'artista principale se NON è il primo della lista (es. album di produttori come Shablo, Night Skinny,
+   Don Joe: l'artista principale è chi canta; oppure il brano è di un altro artista e questo è solo un ospite)}}.
+  Metti solo le chiavi che servono; se nessun brano fa eccezione, "b": {}.
+Il genere che dà Deezer ("deezer") è solo un indizio e spesso è troppo generico.
+Se non conosci bene un artista o un brano, cerca sul web prima di decidere. Non inventare.
+Rispondi SOLO con un oggetto JSON, senza altro testo: {"artisti": [{"n": "nome come te l'ho dato", "g": ..., "l": ..., "c": ..., "b": {...}}]}
+"""
+
+
+def _gruppi_controllo(max_artisti: int = 40, max_brani: int = 320) -> list[list[dict]]:
+    r, tr, fatti = leggi(RICHIESTI), leggi(TROVATI), leggi(CONTROLLO)
+    per = {}
+    for u, b in r.items():
+        a = b.get("a") or ""
+        if not a or a.lower() in fatti:
+            continue
+        x = per.setdefault(a.lower(), {"n": a, "deezer": {}, "brani": []})
+        g = (tr.get(u) or {}).get("g")
+        if g:
+            x["deezer"][g] = x["deezer"].get(g, 0) + 1
+        altri = [n for n in (b.get("aa") or []) if n and n.lower() != a.lower()]
+        x["brani"].append({"t": b["t"], **({"con": altri} if altri else {})})
+    gruppi, cur, nb = [], [], 0
+    for x in sorted(per.values(), key=lambda x: -len(x["brani"])):
+        x["deezer"] = max(x["deezer"], key=x["deezer"].get) if x["deezer"] else ""
+        x["brani"] = x["brani"][:60]
+        if cur and (len(cur) >= max_artisti or nb + len(x["brani"]) > max_brani):
+            gruppi.append(cur); cur, nb = [], 0
+        cur.append(x); nb += len(x["brani"])
+    if cur:
+        gruppi.append(cur)
+    return gruppi
+
+
+def controlla_gruppo(gruppo: list[dict], log=print) -> int:
+    import subprocess
+    import sys
+    from .claude_dj import CLAUDE, NASCOSTO
+    prompt = (ISTRUZIONI_CONTROLLO % {"generi": ", ".join(f"{k} ({v})" for k, v in GENERI.items())}) + \
+        "\nArtisti:\n" + json.dumps(gruppo, ensure_ascii=False)
+    r = subprocess.run([CLAUDE, "-p", "--output-format", "json", "--model", "sonnet", "--allowedTools", "WebSearch"],
+                       input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=1200, cwd=str(CART),
+                       creationflags=NASCOSTO)
+    testo = json.loads(r.stdout).get("result", "")
+    m = re.search(r"\{.*\}", testo, re.S)
+    artisti = json.loads(m.group(0)).get("artisti", [])
+    fatti = leggi(CONTROLLO)
+    nomi = {x["n"].lower() for x in gruppo}
+    n = 0
+    for a in artisti:
+        k = str(a.get("n", "")).lower()
+        if k not in nomi:
+            continue
+        g = a.get("g") if a.get("g") in GENERI else None
+        b = {}
+        for t, e in (a.get("b") or {}).items():
+            if not isinstance(e, dict):
+                continue
+            e2 = {kk: str(v)[:80] for kk, v in e.items() if kk in ("l", "a") and v}
+            if e.get("g") in GENERI:
+                e2["g"] = e["g"]
+            if e2:
+                b[_norm(t)] = e2
+        fatti[k] = {"g": g, "l": str(a.get("l") or "")[:6], "c": int(a.get("c") or 1), "b": b}
+        n += 1
+    scrivi(CONTROLLO, fatti)
+    return n
+
+
+def controlla_tutti(log=print) -> int:
+    fatti = 0
+    for gr in _gruppi_controllo():
+        try:
+            n = controlla_gruppo(gr, log)
+            fatti += n
+            log(f"Controllo Claude: {n} artisti su {len(gr)}")
+        except Exception as e:
+            log(f"Controllo Claude: {str(e)[:200]}")
+            return fatti
+    return fatti

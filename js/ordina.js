@@ -3,7 +3,7 @@
 // - Lingua e mood: il PC ascolta l'anteprima di 30 s di ogni brano (lingua con Whisper; energia, ritmo,
 //   tonalità…), qui si confrontano i brani tra loro. Senza anteprima si usa quello che vale per l'artista.
 // - Puoi correggere a mano lingua e mood di un brano (e il genere di un artista): vince sempre la tua scelta.
-import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=43';
+import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=44';
 
 const K = 'sp_ordina', KM = 'sp_ordina_mio';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -24,11 +24,13 @@ let cache = null;
 const dati = () => (cache ??= read(K, { d: {} }));
 export function salvaDalPC(st) {
   const d = {};
-  for (const [u, x] of Object.entries(st.brani || {})) d[u] = [x.lingua ?? null, x.g || '', x.forte != null ? 1 : 0, ...CAMPI.map((k) => (x[k] == null ? null : x[k]))];
-  cache = { d, attesa: st.attesa || 0, totale: st.totale || 0, senza: st.senza_anteprima || 0, quando: Date.now() };
+  for (const [u, x] of Object.entries(st.brani || {})) d[u] = [x.lingua ?? null, x.g || '', x.forte != null ? 1 : 0, ...CAMPI.map((k) => (x[k] == null ? null : x[k])), x.cg || '', x.cl || '', x.cle || '', x.ca || ''];
+  cache = { d, attesa: st.attesa || 0, totale: st.totale || 0, senza: st.senza_anteprima || 0, controllati: st.controllati || 0, artisti: st.artisti || 0, quando: Date.now() };
   try { localStorage.setItem(K, JSON.stringify(cache)); } catch { /* telefono pieno: restano in memoria */ }
 }
-export const statoPC = () => { const x = dati(); return { ascoltati: Object.values(x.d).filter((v) => v[2]).length, attesa: x.attesa || 0, totale: x.totale || 0, senza: x.senza || 0, quando: x.quando || 0 }; };
+export const statoPC = () => { const x = dati(); return { ascoltati: Object.values(x.d).filter((v) => v[2]).length, attesa: x.attesa || 0, totale: x.totale || 0, senza: x.senza || 0, controllati: x.controllati || 0, artisti: x.artisti || 0, quando: x.quando || 0 }; };
+// il controllo di Claude: genere (artista o brano), lingua dell'artista, lingua del brano se fa eccezione, artista principale
+const controlloDi = (uri) => { const v = dati().d[uri]; if (!v) return {}; const o = 3 + CAMPI.length; return { g: v[o] || null, l: v[o + 1] || null, le: v[o + 2] || null, a: v[o + 3] || null }; };
 const numeriDi = (uri) => { const v = dati().d[uri]; if (!v || !v[2]) return null; const o = {}; CAMPI.forEach((k, i) => { o[k] = v[3 + i]; }); o.lingua = v[0]; return o; };
 const genereIT = (uri) => dati().d[uri]?.[1] || '';
 
@@ -96,26 +98,36 @@ export function albero(pool) {
   const conNumeri = pool.map((t) => numeriDi(t.uri)).filter(Boolean);
   const st = statistiche(conNumeri);
   const perArtista = new Map();
+  // l'artista della canzone: il primo, a meno che il controllo dica che è un altro di quelli elencati (es. album di produttori)
+  const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const artistaDi = (t) => { const ca = controlloDi(t.uri).a; return (ca && t.artists.find((x) => norm(x.name) === norm(ca))) || t.artists[0] || { id: '_', name: 'Sconosciuto' }; };
   for (const t of pool) {
-    const a = t.artists[0] || { id: '_', name: 'Sconosciuto' };
+    const a = artistaDi(t);
     if (!perArtista.has(a.id)) perArtista.set(a.id, { a, brani: [] });
     perArtista.get(a.id).brani.push(t);
   }
   const info = new Map();              // uri → { g, l, m, auto }
   for (const { a, brani } of perArtista.values()) {
     // genere: scelto da te → Spotify (primo artista) → iTunes (il più frequente tra i suoi brani)
-    const g = genereArtista(a.id) || primo(familiesOf({ artists: [a] })) || piuSpesso(brani.map((t) => daITunes(genereIT(t.uri))).filter(Boolean)) || SENZA_GENERE;
+    // genere: scelto da te → controllo di Claude → Spotify → Deezer/iTunes
+    const gClaude = piuSpesso(brani.map((t) => controlloDi(t.uri).g).filter(Boolean));
+    const g = genereArtista(a.id) || gClaude || primo(familiesOf({ artists: [a] })) || piuSpesso(brani.map((t) => daITunes(genereIT(t.uri))).filter(Boolean)) || SENZA_GENERE;
     const prima = brani.map((t) => {
-      const x = numeriDi(t.uri), c = correzione(t.uri);
+      const x = numeriDi(t.uri), c = correzione(t.uri), k = controlloDi(t.uri);
+      // lingua: scelta da te → voce ascoltata (se sicura) → controllo di Claude → voce ascoltata (meno sicura)
       let l = c.l || null;
-      if (!l && x) l = x.lingua === '' || (x.voce ?? 1) < 0.12 ? 'strum' : x.lp >= 0.5 ? x.lingua : null;
-      return { t, x, l, m: c.m || (x ? moodDaNumeri(x, st) : null) };
+      if (!l && x && (x.lingua === '' || (x.voce ?? 1) < 0.12)) l = 'strum';
+      if (!l && x && x.lp >= 0.7) l = x.lingua;
+      if (!l) l = k.le || k.l || (x && x.lp >= 0.5 ? x.lingua : null);
+      // genere del singolo brano: solo se il controllo dice che è molto diverso da quello dell'artista
+      const gb = !genereArtista(a.id) && k.g && k.g !== g && k.g !== gClaude ? k.g : null;
+      return { t, x, l, gb, m: c.m || (x ? moodDaNumeri(x, st) : null) };
     });
     const lA = piuSpesso(prima.map((p) => p.l).filter((l) => l && l !== 'strum'));
     const mA = piuSpesso(prima.map((p) => p.m).filter(Boolean));
     for (const p of prima) {
       const l = p.l || lA || (isItalian({ artists: [a] }) ? 'it' : '?');
-      info.set(p.t.uri, { g, l, m: p.m || mA || '?', auto: !correzione(p.t.uri).m });
+      info.set(p.t.uri, { g: p.gb || g, l, m: p.m || mA || '?', auto: !correzione(p.t.uri).m, a });
     }
   }
   // genere → lingua → artista; gli artisti con meno di 3 brani lì dentro vanno in "Altri artisti"
@@ -123,7 +135,7 @@ export function albero(pool) {
   const sotto = (m, k) => { if (!m.has(k)) m.set(k, new Map()); return m.get(k); };
   for (const t of pool) {
     const i = info.get(t.uri);
-    const a = t.artists[0] || { id: '_', name: 'Sconosciuto' };
+    const a = i.a;
     const art = sotto(sotto(radice, i.g), i.l);
     if (!art.has(a.id)) art.set(a.id, { nome: a.name, id: a.id, brani: [] });
     art.get(a.id).brani.push(t);
