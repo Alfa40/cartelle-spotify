@@ -1,0 +1,297 @@
+"""Ordina la musica di Spotify in tante piccole playlist (genere → lingua → artista → mood).
+
+Spotify non dà più l'audio né le caratteristiche dei brani alle app nuove. Per ogni brano il PC cerca su iTunes
+(solo artista e titolo) l'anteprima pubblica di 30 secondi, la ascolta e la cancella subito dopo:
+- lingua: Whisper sulla voce separata da Demucs (se la voce quasi non c'è → strumentale);
+- energia, ritmo, tonalità maggiore/minore, quanto è "da ballare", quanto è dura/distorta: librosa.
+Restano solo questi numeri, in dati/ordina. Il mood lo decide il telefono confrontando i brani tra loro.
+
+Due metà:
+- il servizio (leggero, sempre acceso) cerca e scarica le anteprime: scarica_prossime();
+- il lavoro pesante (dalla coda, sulla scheda video) le ascolta tutte insieme: python dj.py ordina.
+"""
+import hashlib
+import json
+import os
+import re
+import tempfile
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from .percorsi import DATI
+
+CART = DATI / "ordina"
+ANTE = CART / "anteprime"
+RICHIESTI = CART / "richiesti.json"     # brani mandati dal telefono {uri: {t, a, ms}}
+TROVATI = CART / "trovati.json"         # ricerca su iTunes {uri: {file | None, g: genere iTunes}} (lo scrive il servizio)
+RISULTATI = CART / "risultati.json"     # ascolto {uri: {...numeri}} (lo scrive il lavoro pesante)
+VERSIONE = 1
+PAUSA = 3.2                             # iTunes accetta circa 20 ricerche al minuto
+
+for p in (CART, ANTE):
+    p.mkdir(parents=True, exist_ok=True)
+
+
+def leggi(f: Path) -> dict:
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def scrivi(f: Path, d: dict) -> None:
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def aggiungi(brani: list[dict]) -> int:
+    """Brani dal telefono: [{uri, t (titolo), a (artista principale), ms}]. Torna quanti sono nuovi."""
+    r = leggi(RICHIESTI)
+    nuovi = 0
+    for b in brani:
+        u = str(b.get("uri", ""))
+        if not u.startswith("spotify:track:") or not b.get("t"):
+            continue
+        if u not in r:
+            nuovi += 1
+        r[u] = {"t": str(b["t"])[:200], "a": str(b.get("a", ""))[:120], "ms": int(b.get("ms") or 0)}
+    scrivi(RICHIESTI, r)
+    return nuovi
+
+
+def stato() -> dict:
+    """Per il telefono: i numeri di ogni brano già ascoltato e a che punto è il resto."""
+    r, tr, ri = leggi(RICHIESTI), leggi(TROVATI), leggi(RISULTATI)
+    out, attesa, senza = {}, 0, 0
+    for u in r:
+        x = dict(ri.get(u) or {})
+        t = tr.get(u)
+        if t and t.get("g"):
+            x["g"] = t["g"]
+        if u in ri:
+            out[u] = x
+        elif t is not None and not t.get("file"):
+            senza += 1
+            out[u] = {**x, "nt": 1}                 # anteprima non trovata: si ordina solo per genere/artista
+        else:
+            attesa += 1
+    return {"brani": out, "attesa": attesa, "senza_anteprima": senza, "totale": len(r)}
+
+
+# ---------------------------------------------------------------- ricerca su iTunes (servizio)
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFD", str(s or "").lower())
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    s = re.sub(r"\s*[\(\[].*?[\)\]]", "", s)
+    s = re.sub(r"\s+-\s+.*$", "", s)
+    s = re.sub(r"\b(feat|ft|featuring)\.?\b.*$", "", s)
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", s)).strip()
+
+
+def _cerca(term: str, paese: str = "IT") -> list | None:
+    url = "https://itunes.apple.com/search?" + urllib.parse.urlencode({"term": term, "entity": "song", "country": paese, "limit": "25"})
+    for _ in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=20) as res:
+                testo = res.read().decode("utf-8", "replace")
+            if not testo.strip():
+                time.sleep(20)
+                continue
+            return json.loads(testo).get("results", [])
+        except urllib.error.HTTPError as e:
+            time.sleep(60 if e.code in (403, 429) else 5)
+        except Exception:
+            time.sleep(5)
+    return None
+
+
+def _migliore(b: dict, risultati: list) -> dict | None:
+    titolo, artista = _norm(b["t"]), _norm(b["a"])
+    meglio, punti = None, -9
+    for x in risultati:
+        if x.get("kind") != "song" or not x.get("previewUrl"):
+            continue
+        rt, ra = _norm(x.get("trackName")), _norm(x.get("artistName"))
+        if not rt or not (rt == titolo or rt.startswith(titolo) or titolo.startswith(rt)):
+            continue
+        if artista and not (artista in ra or ra in artista):
+            continue
+        diff = abs((x.get("trackTimeMillis") or 0) - b.get("ms", 0)) / 1000 if b.get("ms") else 30
+        p = (2 if rt == titolo else 1) + (2 if diff < 4 else 1 if diff < 15 else 0)
+        if p > punti:
+            meglio, punti = x, p
+    return meglio
+
+
+def _chiave(uri: str) -> str:
+    return hashlib.sha1(uri.encode()).hexdigest()[:16]
+
+
+def da_cercare() -> list[str]:
+    tr, ri = leggi(TROVATI), leggi(RISULTATI)
+    return [u for u in leggi(RICHIESTI) if u not in tr and u not in ri]
+
+
+def scarica_prossime(quante: int = 10, log=print) -> int:
+    """Cerca e scarica le prossime anteprime (una ricerca ogni 3 secondi). Torna quante ne ha guardate."""
+    r = leggi(RICHIESTI)
+    fatte = 0
+    for u in da_cercare()[:quante]:
+        b = r[u]
+        ris = _cerca(f"{b['a']} {_norm(b['t'])}".strip())
+        if ris is None:
+            return fatte                               # iTunes non risponde: si riprova più tardi
+        m = _migliore(b, ris)
+        crudo = re.sub(r"\s*[\(\[].*?[\)\]]", "", b["t"]).strip()
+        for term, paese in ((f"{b['a']} {crudo}", "IT"), (_norm(b["t"]), "IT"), (f"{b['a']} {_norm(b['t'])}".strip(), "US")):   # solo titolo, poi negozio USA
+            if m:
+                break
+            time.sleep(PAUSA)
+            m = _migliore(b, _cerca(term, paese) or [])
+        voce = {"file": None, "g": (m or {}).get("primaryGenreName", "")}
+        if m:
+            f = ANTE / f"{_chiave(u)}.m4a"
+            try:
+                with urllib.request.urlopen(m["previewUrl"], timeout=30) as res:
+                    f.write_bytes(res.read())
+                voce["file"] = f.name
+            except Exception as e:
+                log(f"Anteprima {b['a']} – {b['t']}: {str(e)[:100]}")
+                voce = None                            # si riprova la prossima volta
+        if voce is not None:
+            tr = leggi(TROVATI)
+            tr[u] = voce
+            scrivi(TROVATI, tr)
+        fatte += 1
+        time.sleep(PAUSA)
+    return fatte
+
+
+def da_ascoltare() -> list[str]:
+    tr, ri = leggi(TROVATI), leggi(RISULTATI)
+    return [u for u, x in tr.items() if x.get("file") and u not in ri and (ANTE / x["file"]).exists()]
+
+
+# ---------------------------------------------------------------- ascolto (lavoro pesante, dalla coda)
+def _tonalita(chroma) -> tuple[float, float]:
+    """Quanto la musica è in maggiore e quanto in minore (profili di Krumhansl): torna (maggiore, minore)."""
+    import numpy as np
+    mag = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+    mi = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+    c = chroma.mean(axis=1)
+    cor = lambda p: max(float(np.corrcoef(c, np.roll(p, k))[0, 1]) for k in range(12))
+    return cor(mag), cor(mi)
+
+
+def numeri(y, sr: int) -> dict:
+    """Le caratteristiche che servono per il mood (su 30 s di audio mono)."""
+    import librosa
+    import numpy as np
+    rms = librosa.feature.rms(y=y)[0]
+    forte = float(20 * np.log10(np.mean(rms) + 1e-6))
+    dinamica = float(np.std(20 * np.log10(rms + 1e-6)))
+    S = np.abs(librosa.stft(y, n_fft=2048, hop_length=512))
+    freq = librosa.fft_frequencies(sr=sr, n_fft=2048)
+    tot = S.sum() + 1e-9
+    acuti = float(S[freq > 4000].sum() / tot)
+    bassi = float(S[freq < 150].sum() / tot)
+    centro = float(librosa.feature.spectral_centroid(S=S, sr=sr).mean())
+    piatto = float(librosa.feature.spectral_flatness(S=S).mean())
+    h, p = librosa.decompose.hpss(S)
+    colpi = float((p ** 2).sum() / ((h ** 2).sum() + (p ** 2).sum() + 1e-9))
+    on = librosa.onset.onset_strength(S=librosa.amplitude_to_db(S, ref=np.max), sr=sr)
+    tempo, battiti = librosa.beat.beat_track(onset_envelope=on, sr=sr)
+    tempo = float(np.atleast_1d(tempo)[0])
+    densita = float(len(librosa.onset.onset_detect(onset_envelope=on, sr=sr)) / (len(y) / sr))
+    # regolarità del ritmo: quanto l'autocorrelazione degli attacchi ha un picco netto (musica "da ballare")
+    ac = librosa.autocorrelate(on - on.mean())
+    ac = ac / (ac[0] + 1e-9)
+    lo, hi = int(0.25 * sr / 512), int(1.5 * sr / 512)
+    pulsazione = float(ac[lo:hi].max()) if hi < len(ac) else 0.0
+    # cassa dritta (four on the floor): energia bassa sui battiti rispetto a tra un battito e l'altro
+    # cassa regolare a ogni battito (four on the floor): gli attacchi dei bassi si ripetono uguali a ogni battito
+    cassa = 0.0
+    if tempo > 0:
+        lb = librosa.onset.onset_strength(S=librosa.amplitude_to_db(S[freq < 150], ref=np.max), sr=sr)
+        al = librosa.autocorrelate(lb - lb.mean())
+        al = al / (al[0] + 1e-9)
+        t = tempo
+        while t > 140:
+            t /= 2
+        while t < 80:
+            t *= 2
+        lag = int(round(60 / t * sr / 512))
+        if lag + 2 < len(al):
+            cassa = float(al[max(1, lag - 2):lag + 3].max())
+    mag, mi = _tonalita(librosa.feature.chroma_cqt(y=y, sr=sr))
+    return {"forte": round(forte, 2), "din": round(dinamica, 2), "acuti": round(acuti, 4), "bassi": round(bassi, 4),
+            "centro": round(centro), "piatto": round(piatto, 4), "colpi": round(colpi, 3), "bpm": round(tempo, 1),
+            "dens": round(densita, 2), "puls": round(pulsazione, 3), "cassa": round(cassa, 2),
+            "mag": round(mag, 3), "min": round(mi, 3)}
+
+
+def ascolta_tutte(log=print) -> int:
+    """Ascolta tutte le anteprime scaricate (voce separata → lingua; mix → numeri). Torna quante."""
+    import numpy as np
+    import soundfile as sf
+    import subprocess
+    import torch
+    import librosa
+    import whisper
+    from demucs.pretrained import get_model
+    from demucs.apply import apply_model
+    from .testo import _carica_modello
+    lista = da_ascoltare()
+    if not lista:
+        return 0
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    sep = get_model("htdemucs").to(dev).eval()
+    w = _carica_modello()
+    tr = leggi(TROVATI)
+    fatte = 0
+    nuovi = {}
+    for u in lista:
+        f = ANTE / tr[u]["file"]
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                wav = Path(tmp) / "a.wav"
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(f), "-ac", "2", "-ar", "44100", str(wav)],
+                               check=True, creationflags=0x08000000)
+                y, sr = sf.read(wav, dtype="float32", always_2d=True)
+            y = y.T
+            x = numeri(librosa.resample(y.mean(axis=0), orig_sr=sr, target_sr=22050), 22050)
+            with torch.no_grad():
+                t = torch.from_numpy(y).to(dev)
+                ref = t.mean(0)
+                st = apply_model(sep, ((t - ref.mean()) / (ref.std() + 1e-8))[None], device=dev, progress=False)[0]
+                st = st * (ref.std() + 1e-8) + ref.mean()
+            voce = st[sep.sources.index("vocals")].mean(0).cpu().numpy()
+            tutto = y.mean(axis=0)
+            quota = float(np.sqrt(np.mean(voce ** 2)) / (np.sqrt(np.mean(tutto ** 2)) + 1e-9))
+            x["voce"] = round(quota, 3)
+            if quota > 0.12:
+                v16 = librosa.resample(voce, orig_sr=sr, target_sr=16000).astype(np.float32)
+                mel = whisper.log_mel_spectrogram(whisper.pad_or_trim(v16), n_mels=w.dims.n_mels).to(w.device)
+                _, prob = w.detect_language(mel)
+                lingua = max(prob, key=prob.get)
+                x["lingua"], x["lp"] = lingua, round(float(prob[lingua]), 3)
+            else:
+                x["lingua"], x["lp"] = "", 0.0
+            x["v"] = VERSIONE
+            nuovi[u] = x
+        except Exception as e:
+            log(f"Ascolto {u}: {str(e)[:150]}")
+            nuovi[u] = {"err": str(e)[:80], "v": VERSIONE}
+        f.unlink(missing_ok=True)                      # l'anteprima non serve più
+        fatte += 1
+        if len(nuovi) >= 10:
+            ri = leggi(RISULTATI); ri.update(nuovi); scrivi(RISULTATI, ri); nuovi = {}
+            log(f"Ascoltate {fatte} di {len(lista)}")
+    if nuovi:
+        ri = leggi(RISULTATI); ri.update(nuovi); scrivi(RISULTATI, ri)
+    return fatte

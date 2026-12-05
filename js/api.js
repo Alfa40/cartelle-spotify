@@ -1,5 +1,5 @@
 // Chiamate alla Web API di Spotify, con rinnovo automatico dell'accesso e attesa sui limiti.
-import { getAccessToken, refresh } from './auth.js?v=40';
+import { getAccessToken, refresh } from './auth.js?v=41';
 
 const BASE = 'https://api.spotify.com/v1';
 
@@ -148,4 +148,35 @@ export async function saveToLibrary(uris) {
     if (e.status !== 404 && e.status !== 400 && e.status !== 403) throw e;
     await spotify('/me/tracks', { method: 'PUT', query: { ids: uris.map((u) => u.split(':').pop()).join(',') } });
   }
+}
+
+// Crea una playlist privata sul tuo Spotify con questi brani (100 alla volta).
+export async function creaPlaylist(name, uris, description = '') {
+  const body = { name, public: false, description };
+  let p;
+  try { p = await spotify('/me/playlists', { method: 'POST', body }); } catch (e) {
+    if (![403, 404, 405].includes(e.status)) throw e;
+    const io = await me();
+    p = await spotify(`/users/${encodeURIComponent(io.id)}/playlists`, { method: 'POST', body });
+  }
+  for (let i = 0; i < uris.length; i += 100) {
+    const parte = uris.slice(i, i + 100);
+    try { await spotify(`/playlists/${p.id}/items`, { method: 'POST', body: { uris: parte } }); } catch (e) {
+      if (![403, 404, 405].includes(e.status)) throw e;
+      await spotify(`/playlists/${p.id}/tracks`, { method: 'POST', body: { uris: parte } });
+    }
+  }
+  return p;
+}
+
+// Rimette i brani di una playlist già creata (la prima pagina sostituisce, le altre si aggiungono).
+export async function sostituisciBrani(id, uris) {
+  const manda = async (method, parte) => {
+    try { await spotify(`/playlists/${id}/items`, { method, body: { uris: parte } }); } catch (e) {
+      if (![403, 405].includes(e.status)) throw e;
+      await spotify(`/playlists/${id}/tracks`, { method, body: { uris: parte } });
+    }
+  };
+  await manda('PUT', uris.slice(0, 100));
+  for (let i = 100; i < uris.length; i += 100) await manda('POST', uris.slice(i, i + 100));
 }

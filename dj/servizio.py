@@ -39,6 +39,7 @@ CARTELLA = Path.home() / "Desktop" / "Brani per il DJ AI"
 lock = threading.Lock()
 da_preparare: list[str] = []
 sveglia = threading.Event()
+sveglia_ordina = threading.Event()     # brani nuovi da ordinare
 
 
 def log(msg: str) -> None:
@@ -202,6 +203,39 @@ def lavoratore() -> None:
             continue
         sveglia.wait(30)
         sveglia.clear()
+
+
+def ordina_cerca() -> None:
+    """Musica di Spotify da ordinare: cerca e scarica le anteprime su iTunes, una ricerca ogni 3 secondi."""
+    from motore import ordina
+    while True:
+        try:
+            if not ordina.da_cercare() or not ordina.scarica_prossime(10, log=log):
+                sveglia_ordina.wait(120)
+                sveglia_ordina.clear()
+        except Exception as e:
+            log(f"Ordina (ricerca): {str(e)[:200]}")
+            time.sleep(60)
+
+
+def ordina_ascolta() -> None:
+    """Quando ci sono abbastanza anteprime (o non se ne cercano più), le ascolta tutte dalla coda dei lavori."""
+    from motore import ordina
+    while True:
+        try:
+            n = len(ordina.da_ascoltare())
+            if n >= 40 or (n and not ordina.da_cercare()):
+                cmd = f'"{PYTHON}" -W ignore "{DJ}" ordina'
+                r = subprocess.run(["node", CODA, "--ram=6", "--gruppo=gpu", "--nome=ascolto anteprime", "--", cmd],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NASCOSTO)
+                riga = next((x for x in (r.stdout or "").splitlines() if x.startswith("Ascoltate")), (r.stderr or "errore").strip()[-200:])
+                log(f"Ordina: {riga}")
+                if r.returncode:
+                    time.sleep(600)
+                continue
+        except Exception as e:
+            log(f"Ordina (ascolto): {str(e)[:200]}")
+        time.sleep(60)
 
 
 def guarda_cartella() -> None:
@@ -488,6 +522,9 @@ class Gestore(BaseHTTPRequestHandler):
                                for k, v in presets.elenco().items()])
         if p == "/api/remix":
             return self._json(rendi.leggi_indice())
+        if p == "/api/ordina":
+            from motore import ordina
+            return self._json(ordina.stato())
         if p == "/api/richieste":
             return self._json(leggi()[-100:])
         m = re.match(r"^/api/audio/([\w\-]+\.m4a)$", p)
@@ -608,6 +645,11 @@ class Gestore(BaseHTTPRequestHandler):
             from motore import claude_dj
             nuovo, spieg = claude_dj.interpreta_progetto(str(corpo.get("nota", "")), corpo.get("progetto") or {})
             return self._json({"progetto": nuovo, "spiegazione": spieg})
+        if p == "/api/ordina":
+            from motore import ordina
+            nuovi = ordina.aggiungi(list(corpo.get("brani") or []))
+            sveglia_ordina.set()
+            return self._json({"nuovi": nuovi, **{k: v for k, v in ordina.stato().items() if k != "brani"}})
         if p == "/api/richiesta":
             if not corpo.get("preset") or not corpo.get("brano"):
                 return self._json({"errore": "servono preset e brano"}, 400)
@@ -627,6 +669,8 @@ def main() -> None:
     threading.Thread(target=controlla_github, daemon=True).start()
     threading.Thread(target=guarda_cartella, daemon=True).start()
     threading.Thread(target=anteprime_mancanti, daemon=True).start()
+    threading.Thread(target=ordina_cerca, daemon=True).start()
+    threading.Thread(target=ordina_ascolta, daemon=True).start()
     try:
         libreria.aggiorna_generi()
     except Exception as e:

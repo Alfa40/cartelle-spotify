@@ -39,8 +39,13 @@ def main() -> None:
     sub.add_parser("remix")
     sub.add_parser("prepara").add_argument("brano")
     sub.add_parser("progetto").add_argument("id", help="id del progetto in dati/progetti, o percorso di un file .json")
+    sub.add_parser("ordina", help="ascolta le anteprime scaricate per ordinare la musica di Spotify")
     a = ap.parse_args()
 
+    if a.cmd == "ordina":
+        from motore import ordina
+        print(f"Ascoltate {ordina.ascolta_tutte()} anteprime")
+        return
     if a.cmd == "importa":
         nuovi = libreria.importa(a.percorso)
         print(f"Importati {len(nuovi)} brani")

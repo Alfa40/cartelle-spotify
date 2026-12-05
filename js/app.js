@@ -1,15 +1,16 @@
-import * as auth from './auth.js?v=40';
-import * as api from './api.js?v=40';
-import * as folders from './folders.js?v=40';
-import * as lib from './library.js?v=40';
-import * as crit from './criteria.js?v=40';
-import * as catalog from './catalog.js?v=40';
-import * as tags from './tags.js?v=40';
-import { ICONS } from './icons.js?v=40';
-import * as dj from './dj.js?v=40';
-import * as spesa from './spesa.js?v=40';
-import * as studio from './studio.js?v=40';
-import { elencoBrani } from './brani.js?v=40';
+import * as auth from './auth.js?v=41';
+import * as api from './api.js?v=41';
+import * as folders from './folders.js?v=41';
+import * as lib from './library.js?v=41';
+import * as crit from './criteria.js?v=41';
+import * as catalog from './catalog.js?v=41';
+import * as tags from './tags.js?v=41';
+import { ICONS } from './icons.js?v=41';
+import * as dj from './dj.js?v=41';
+import * as spesa from './spesa.js?v=41';
+import * as studio from './studio.js?v=41';
+import { elencoBrani } from './brani.js?v=41';
+import * as ordina from './ordina.js?v=41';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -314,6 +315,7 @@ function showHome() {
       <button id="btn-rate" class="tile t2"><span class="ico">${ICONS.headphones}</span><b>Valuta</b><small>il brano in ascolto</small></button>
       <button id="btn-new" class="tile t3"><span class="ico">${ICONS.folderPlus}</span><b>Nuova cartella</b><small>di playlist</small></button>
       <button id="btn-catalog" class="tile t4"><span class="ico">${ICONS.deck}</span><b>DJ AI</b><small>${catalogRun ? 'ricerca in corso…' : 'remix e mashup'}</small></button>
+      <button id="btn-ordina" class="tile t5 tile-largo"><span class="ico">${ICONS.folder}</span><b>Ordina la mia musica</b><small>genere · lingua · artista · mood</small></button>
     </div>
 
     <section class="card">
@@ -360,6 +362,7 @@ function showHome() {
   app.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { location.hash = b.dataset.go; }; });
   document.getElementById('btn-rate').onclick = () => rateNowPlaying();
   document.getElementById('btn-catalog').onclick = () => { location.hash = '#/remix'; };
+  document.getElementById('btn-ordina').onclick = () => { location.hash = '#/ordina'; };
   app.querySelector('.moods').addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-play-m]');
     if (btn) { playMood(crit.moods().find((m) => m.id === btn.dataset.playM)); return; }
@@ -1846,6 +1849,169 @@ function fmtTime(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+// ---------- Ordina la musica: genere → lingua → artista → mood ----------
+let ordPool = null, ordQuando = 0, ordInviato = false, ordSync = null, ordGiro = 0;
+const ordHash = (parti) => '#/ordina' + parti.map((x) => '/' + encodeURIComponent(x)).join('');
+const senzaEmoji = (t) => String(t).replace(/^[^\p{L}\p{N}]+/u, '').trim();
+const ORD_FATTE = 'sp_ordina_fatte';
+const ordFatte = () => { try { return JSON.parse(localStorage.getItem(ORD_FATTE)) || {}; } catch { return {}; } };
+
+async function showOrdina(parti) {
+  btnLogout.hidden = false;
+  const here = location.hash;
+  const stillHere = () => location.hash === here;
+  app.innerHTML = `<button class="link back" id="ord-su">${parti.length ? '← Indietro' : '← Home'}</button>
+    <section class="card" id="ord-testa"></section><div id="ord-corpo"><p class="muted center" id="ord-carico">Leggo la tua musica…</p></div>`;
+  document.getElementById('ord-su').onclick = () => { location.hash = parti.length ? ordHash(parti.slice(0, -1)) : ''; };
+  // 1) i brani (tutte le tue playlist + Brani che ti piacciono), ricordati per 15 minuti
+  if (!ordPool || Date.now() - ordQuando > 15 * 60_000) {
+    try {
+      ordPool = await poolFor('all', (d, n) => { const el = document.getElementById('ord-carico'); if (el) el.textContent = `Leggo le tue playlist: ${d} di ${n}…`; });
+      ordQuando = Date.now();
+    } catch (e) { if (stillHere()) document.getElementById('ord-corpo').innerHTML = `<section class="card"><p class="error">${esc(e.message)}</p></section>`; return; }
+    if (!stillHere()) return;
+    const mancano = lib.missingArtists(ordPool);
+    if (mancano.length) {
+      await lib.fetchGenres(mancano, (d, n) => { const el = document.getElementById('ord-carico'); if (el) el.textContent = `Leggo i generi degli artisti: ${d} di ${n} (solo la prima volta)…`; }).catch(() => {});
+      if (!stillHere()) return;
+    }
+  }
+  disegnaOrdina(parti);
+  // 2) lingua e mood: il PC ascolta le anteprime (in sottofondo; si aggiorna da solo)
+  ordinaSync();
+  // finché il PC ha brani da ascoltare, ogni minuto si guarda a che punto è (solo con la pagina aperta)
+  if (dj.configured() && !ordGiro) {
+    ordGiro = setInterval(() => {
+      if (!location.hash.startsWith('#/ordina')) { clearInterval(ordGiro); ordGiro = 0; return; }
+      if (!document.hidden && (ordina.statoPC().attesa || !ordina.statoPC().totale)) ordinaSync();
+    }, 60_000);
+  }
+}
+function ordinaSync() {
+  if (ordSync || !dj.configured() || !ordPool) return;
+  ordSync = (async () => {
+    try {
+      if (!ordInviato) {
+        if (!(await dj.refresh().catch(() => false))) return;
+        await dj.ordinaInvia(ordPool); ordInviato = true;
+      }
+      const prima = JSON.stringify(ordina.statoPC());
+      ordina.salvaDalPC(await dj.ordinaStato());
+      if (JSON.stringify({ ...ordina.statoPC(), quando: 0 }) !== JSON.stringify({ ...JSON.parse(prima), quando: 0 })) disegnaOrdina(null);
+    } catch { /* PC spento o lento: si riprova tra un minuto */ } finally { ordSync = null; }
+  })();
+}
+
+function disegnaOrdina(parti) {
+  if (!location.hash.startsWith('#/ordina') || !ordPool) return;
+  if (!parti) { const m = location.hash.match(/^#\/ordina(?:\/(.*))?$/); parti = m?.[1] ? m[1].split('/').map(decodeURIComponent) : []; }
+  const { radice, info } = ordina.albero(ordPool);
+  // il nodo dove sei
+  let nodo = radice;
+  const nomi = [];
+  const nomeLiv = [ordina.genereNome, ordina.linguaNome, (id, n) => n?.nome || id, ordina.moodNome];
+  for (let i = 0; i < parti.length; i++) {
+    const figlio = i === 3 ? nodo.moods?.get(parti[i]) : nodo.get?.(parti[i]);
+    if (!figlio) { location.hash = ordHash(parti.slice(0, i)); return; }
+    nomi.push(i === 2 ? figlio.nome : nomeLiv[i](parti[i]));
+    nodo = figlio;
+  }
+  const liv = parti.length;
+  const pc = ordina.statoPC();
+  const q = ordina.quanti(nodo);
+  const fatte = ordFatte();
+  const nomePl = (p) => [ordina.genereNome(p[0]), senzaEmoji(ordina.linguaNome(p[1])), p[2] === ordina.ALTRI ? 'Altri artisti' : (radice.get(p[0])?.get(p[1])?.get(p[2])?.nome || ''), senzaEmoji(ordina.moodNome(p[3]))].join(' · ');
+  const testa = document.getElementById('ord-testa');
+  const statoPc = !dj.configured() ? 'Lingua e mood li capisce il PC del DJ AI: collegalo nella pagina DJ AI.'
+    : pc.totale ? `Il PC ha ascoltato ${pc.ascoltati} brani su ${pc.totale}${pc.senza ? ` · ${pc.senza} senza anteprima (prendono lingua e mood dall'artista)` : ''}${pc.attesa ? ` · ancora ${pc.attesa} da ascoltare, si aggiorna da solo` : ''}`
+      : 'Il PC non ha ancora ascoltato niente: deve essere acceso (si aggiorna da solo).';
+  const crumbs = nomi.slice(0, -1).map((n, i) => ` › <button class="link" data-vai="${i + 1}">${esc(n)}</button>`).join('');
+  testa.innerHTML = liv === 0
+    ? `<h2>🗂️ La tua musica in ordine</h2><p class="muted small-text">${q.brani} brani in ${q.playlist} playlist: genere → lingua → artista → mood.</p><p class="muted small-text">${esc(statoPc)}</p>`
+    : `<p class="small-text crumbs"><button class="link" data-vai="0">Tutto</button>${crumbs}</p>
+       <h2>${esc(nomi.at(-1))}</h2><p class="muted small-text">${q.brani} brani${liv < 4 ? ` · ${q.playlist} playlist` : ''}</p>
+       <div class="row"><button class="primary" data-ord-play>▶ Casuale</button>
+       ${liv >= 3 ? `<button class="ghost" data-ord-crea>＋ ${liv === 4 ? (fatte[parti.join('|')] ? 'Aggiorna su Spotify' : 'Crea su Spotify') : `Crea su Spotify (${q.playlist})`}</button>` : ''}
+       ${liv === 3 && parti[2] !== ordina.ALTRI ? '<button class="ghost" data-ord-genere>Genere…</button>' : ''}</div>`;
+  // le righe
+  let righe;
+  if (liv < 4) {
+    const figli = liv === 3 ? [...nodo.moods] : [...nodo].sort((a, b) => (a[0] === ordina.ALTRI) - (b[0] === ordina.ALTRI) || ordina.quanti(b[1]).brani - ordina.quanti(a[1]).brani);
+    righe = figli.map(([k, v]) => {
+      const n = ordina.quanti(v), nome = liv === 0 ? ordina.genereNome(k) : liv === 1 ? ordina.linguaNome(k) : liv === 2 ? v.nome : ordina.moodNome(k);
+      const fatta = liv === 3 && fatte[[...parti, k].join('|')];
+      return `<li class="tap" data-k="${esc(k)}"><div class="cover folder-ico" style="--h:${hue(nome)}">${ICONS.folder}</div>
+        <div class="txt"><span class="name">${esc(nome)}</span><span class="muted small-text">${n.brani} brani${liv < 3 ? ` · ${n.playlist} playlist` : ''}${fatta ? ' · ✓ su Spotify' : ''}</span></div>
+        <button class="play" data-play-k="${esc(k)}" aria-label="Ascolta ${esc(nome)}">▶</button></li>`;
+    }).join('');
+  } else {
+    righe = nodo.map((t, i) => `<li class="tap" data-i="${i}"><img class="cover" src="${esc(t.image)}" alt="" loading="lazy">
+      <div class="txt"><span class="name">${esc(t.name)}</span><span class="muted small-text">${esc(t.artists.map((a) => a.name).join(', '))}${info.get(t.uri).auto ? '' : ' · scelto da te'}</span></div>
+      <button class="small" data-cor="${i}" aria-label="Cambia mood o lingua">⋯</button></li>`).join('');
+  }
+  const corpo = document.getElementById('ord-corpo');
+  corpo.innerHTML = `<section class="card"><ul class="list ord">${righe || '<p class="muted">Niente qui.</p>'}</ul></section>`;
+  const vai = (p) => { location.hash = ordHash(p); };
+  testa.querySelectorAll('[data-vai]').forEach((b) => { b.onclick = () => vai(parti.slice(0, Number(b.dataset.vai))); });
+  const suona = (brani, label, da = null) => {
+    const uris = brani.map((t) => t.uri);
+    const lista = da == null ? shuffle(uris) : [...uris.slice(da), ...uris.slice(0, da)];
+    play((id) => api.playUris(lista.slice(0, MAX_MIX), id), label);
+  };
+  testa.querySelector('[data-ord-play]')?.addEventListener('click', () => suona(ordina.tuttiIBrani(nodo), `${nomi.at(-1)} in casuale`));
+  testa.querySelector('[data-ord-crea]')?.addEventListener('click', async () => {
+    const foglie = liv === 4 ? [[parti, nodo]] : [...nodo.moods].map(([m, b]) => [[...parti, m], b]);
+    if (foglie.length > 1 && !(await confirmSheet(`Creo ${foglie.length} playlist private sul tuo Spotify (una per mood)?`, 'Crea'))) return;
+    let ok = 0;
+    for (const [p, brani] of foglie) {
+      const chiave = p.join('|'), f = ordFatte();
+      try {
+        if (f[chiave]) await api.sostituisciBrani(f[chiave], brani.map((t) => t.uri));
+        else { const pl = await api.creaPlaylist(nomePl(p), brani.map((t) => t.uri), 'Fatta da Cartelle Spotify'); f[chiave] = pl.id; localStorage.setItem(ORD_FATTE, JSON.stringify(f)); }
+        ok++;
+      } catch (e) {
+        if (e.status === 404 && f[chiave]) { delete f[chiave]; localStorage.setItem(ORD_FATTE, JSON.stringify(f)); }
+        toast(`Non riesco: ${e.message}`); break;
+      }
+    }
+    if (ok) { toast(`✓ ${ok === 1 ? 'Playlist pronta' : `${ok} playlist pronte`} su Spotify`); state.playlists = await api.myPlaylists().catch(() => state.playlists); disegnaOrdina(parti); }
+  });
+  testa.querySelector('[data-ord-genere]')?.addEventListener('click', () => {
+    const s = sheet(`<h3>Genere di ${esc(nodo.nome)}</h3><div class="chips">${tags.FAMILIES.map((f) => `<button class="chip" data-g="${f.id}">${esc(f.name)}</button>`).join('')}</div>
+      <div class="row"><button class="ghost" data-auto>Automatico</button></div>`);
+    s.el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-g],[data-auto]'); if (!b) return;
+      ordina.scegliGenereArtista(nodo.id, b.dataset.g || null); s.close();
+      const g2 = ordina.albero(ordPool).info.get(nodo.brani[0].uri).g;
+      vai([g2, parti[1], parti[2]]);
+    });
+  });
+  corpo.addEventListener('click', (ev) => {
+    const pk = ev.target.closest('[data-play-k]');
+    if (pk) { const k = pk.dataset.playK; const v = liv === 3 ? nodo.moods.get(k) : nodo.get(k); suona(ordina.tuttiIBrani(v), 'in casuale'); return; }
+    const cor = ev.target.closest('[data-cor]');
+    if (cor) {
+      const t = nodo[Number(cor.dataset.cor)], c = ordina.correzione(t.uri), i = info.get(t.uri);
+      const s = sheet(`<h3>${esc(t.name)}</h3><p class="muted small-text">${esc(t.artists.map((a) => a.name).join(', '))}</p>
+        <h4>Mood</h4><div class="chips">${ordina.MOODS.filter(([m]) => m !== '?').map(([m, n]) => `<button class="chip ${i.m === m ? 'on' : ''}" data-m="${m}">${n}</button>`).join('')}</div>
+        <h4>Lingua</h4><div class="chips">${ordina.LINGUE_SCELTA.map((l) => `<button class="chip ${i.l === l ? 'on' : ''}" data-l="${l}">${ordina.linguaNome(l)}</button>`).join('')}</div>
+        ${c.m || c.l ? '<div class="row"><button class="ghost" data-auto>Torna automatico</button></div>' : ''}`);
+      s.el.addEventListener('click', (e2) => {
+        const b = e2.target.closest('[data-m],[data-l],[data-auto]'); if (!b) return;
+        if (b.dataset.m) ordina.correggi(t.uri, 'm', b.dataset.m);
+        else if (b.dataset.l) ordina.correggi(t.uri, 'l', b.dataset.l);
+        else { ordina.correggi(t.uri, 'm', null); ordina.correggi(t.uri, 'l', null); }
+        s.close(); toast('✓ Spostato'); disegnaOrdina(parti);
+      });
+      return;
+    }
+    const li = ev.target.closest('li.tap');
+    if (!li) return;
+    if (liv === 4) { const i = Number(li.dataset.i); suona(nodo, nodo[i].name, i); return; }
+    vai([...parti, li.dataset.k]);
+  });
+}
+
 function route() {
   const h = location.hash;
   app.classList.remove('enter');
@@ -1859,6 +2025,7 @@ function route() {
   else if (h === '#/catalogo') showCatalog();
   else if (h === '#/remix') showRemix();
   else if (h === '#/spesa') showSpesa();
+  else if ((m = h.match(/^#\/ordina(?:\/(.*))?$/))) showOrdina(m[1] ? m[1].split('/').map(decodeURIComponent) : []);
   else if ((m = h.match(/^#\/studio\/([\w]+)$/))) showStudio(m[1]);
   else showHome();
 }

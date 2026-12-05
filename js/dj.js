@@ -176,3 +176,13 @@ export async function togliPreset(id) {
   await refresh().catch(() => {});
 }
 export const analisiPezzo = (brano, parte, da, a) => pc(`/api/brano/${encodeURIComponent(brano)}/pezzo?parte=${parte}&da=${da.toFixed(2)}&a=${a.toFixed(2)}`, { timeout: 60000 });
+
+// ---------- Ordina la musica ----------
+// Manda al PC i brani da ascoltare (solo uri, titolo, artista principale e durata) e legge a che punto è.
+export async function ordinaInvia(pool) {
+  const brani = pool.map((t) => ({ uri: t.uri, t: t.name, a: t.artists[0]?.name || '', ms: t.ms || 0 }));
+  let r = null;
+  for (let i = 0; i < brani.length; i += 400) r = await pc('/api/ordina', { method: 'POST', body: { brani: brani.slice(i, i + 400) }, timeout: 20000 });
+  return r;
+}
+export const ordinaStato = () => pc('/api/ordina', { timeout: 20000 });
