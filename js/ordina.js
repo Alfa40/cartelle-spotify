@@ -3,7 +3,7 @@
 // - Lingua e mood: il PC ascolta l'anteprima di 30 s di ogni brano (lingua con Whisper; energia, ritmo,
 //   tonalità…), qui si confrontano i brani tra loro. Senza anteprima si usa quello che vale per l'artista.
 // - Puoi correggere a mano lingua e mood di un brano (e il genere di un artista): vince sempre la tua scelta.
-import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=44';
+import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=45';
 
 const K = 'sp_ordina', KM = 'sp_ordina_mio';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };

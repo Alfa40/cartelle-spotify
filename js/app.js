@@ -1,16 +1,16 @@
-import * as auth from './auth.js?v=44';
-import * as api from './api.js?v=44';
-import * as folders from './folders.js?v=44';
-import * as lib from './library.js?v=44';
-import * as crit from './criteria.js?v=44';
-import * as catalog from './catalog.js?v=44';
-import * as tags from './tags.js?v=44';
-import { ICONS } from './icons.js?v=44';
-import * as dj from './dj.js?v=44';
-import * as spesa from './spesa.js?v=44';
-import * as studio from './studio.js?v=44';
-import { elencoBrani } from './brani.js?v=44';
-import * as ordina from './ordina.js?v=44';
+import * as auth from './auth.js?v=45';
+import * as api from './api.js?v=45';
+import * as folders from './folders.js?v=45';
+import * as lib from './library.js?v=45';
+import * as crit from './criteria.js?v=45';
+import * as catalog from './catalog.js?v=45';
+import * as tags from './tags.js?v=45';
+import { ICONS } from './icons.js?v=45';
+import * as dj from './dj.js?v=45';
+import * as spesa from './spesa.js?v=45';
+import * as studio from './studio.js?v=45';
+import { elencoBrani } from './brani.js?v=45';
+import * as ordina from './ordina.js?v=45';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1854,6 +1854,10 @@ let ordPool = null, ordQuando = 0, ordInviato = false, ordSync = null, ordGiro =
 const ordHash = (parti) => '#/ordina' + parti.map((x) => '/' + encodeURIComponent(x)).join('');
 const senzaEmoji = (t) => String(t).replace(/^[^\p{L}\p{N}]+/u, '').trim();
 const ORD_FATTE = 'sp_ordina_fatte';
+// playlist scelte per il casuale (anche da livelli diversi): percorsi come "trap|it|idArtista|vivaci"
+const ORD_SCELTE = 'sp_ordina_scelte';
+const ordScelte = () => { try { return JSON.parse(sessionStorage.getItem(ORD_SCELTE)) || []; } catch { return []; } };
+const ordSalvaScelte = (x) => sessionStorage.setItem(ORD_SCELTE, JSON.stringify(x));
 const ordFatte = () => { try { return JSON.parse(localStorage.getItem(ORD_FATTE)) || {}; } catch { return {}; } };
 
 async function showOrdina(parti) {
@@ -1861,7 +1865,8 @@ async function showOrdina(parti) {
   const here = location.hash;
   const stillHere = () => location.hash === here;
   app.innerHTML = `<button class="link back" id="ord-su">${parti.length ? '← Indietro' : '← Home'}</button>
-    <section class="card" id="ord-testa"></section><div id="ord-corpo"><p class="muted center" id="ord-carico">Leggo la tua musica…</p></div>`;
+    <section class="card" id="ord-testa"></section><div id="ord-corpo"><p class="muted center" id="ord-carico">Leggo la tua musica…</p></div>
+    <div class="bottom-bar" id="ord-barra" hidden></div>`;
   document.getElementById('ord-su').onclick = () => { location.hash = parti.length ? ordHash(parti.slice(0, -1)) : ''; };
   // 1) i brani (tutte le tue playlist + Brani che ti piacciono), ricordati per 15 minuti
   if (!ordPool || Date.now() - ordQuando > 15 * 60_000) {
@@ -1917,6 +1922,7 @@ function disegnaOrdina(parti) {
     nodo = figlio;
   }
   const liv = parti.length;
+  const scelte = ordScelte();
   const pc = ordina.statoPC();
   const q = ordina.quanti(nodo);
   const fatte = ordFatte();
@@ -1928,7 +1934,7 @@ function disegnaOrdina(parti) {
   const statoClaude = pc.artisti ? (pc.controllati < pc.artisti ? `Claude ha controllato genere e lingua di ${pc.controllati} artisti su ${pc.artisti}.` : `Claude ha controllato tutti i ${pc.artisti} artisti ✓`) : '';
   const crumbs = nomi.slice(0, -1).map((n, i) => ` › <button class="link" data-vai="${i + 1}">${esc(n)}</button>`).join('');
   testa.innerHTML = liv === 0
-    ? `<h2>🗂️ La tua musica in ordine</h2><p class="muted small-text">${q.brani} brani in ${q.playlist} playlist: genere → lingua → artista → mood.</p><p class="muted small-text">${esc(statoPc)}</p>${statoClaude ? `<p class="muted small-text">${esc(statoClaude)}</p>` : ''}`
+    ? `<h2>🗂️ La tua musica in ordine</h2><p class="muted small-text">${q.brani} brani in ${q.playlist} playlist: genere → lingua → artista → mood.</p><p class="small-text">Tocca il cerchio accanto a una playlist per sceglierla: puoi sceglierne quante vuoi, anche da generi diversi, e farle partire insieme in casuale.</p><p class="muted small-text">${esc(statoPc)}</p>${statoClaude ? `<p class="muted small-text">${esc(statoClaude)}</p>` : ''}`
     : `<p class="small-text crumbs"><button class="link" data-vai="0">Tutto</button>${crumbs}</p>
        <h2>${esc(nomi.at(-1))}</h2><p class="muted small-text">${q.brani} brani${liv < 4 ? ` · ${q.playlist} playlist` : ''}</p>
        <div class="row"><button class="primary" data-ord-play>▶ Casuale</button>
@@ -1941,7 +1947,9 @@ function disegnaOrdina(parti) {
     righe = figli.map(([k, v]) => {
       const n = ordina.quanti(v), nome = liv === 0 ? ordina.genereNome(k) : liv === 1 ? ordina.linguaNome(k) : liv === 2 ? v.nome : ordina.moodNome(k);
       const fatta = liv === 3 && fatte[[...parti, k].join('|')];
-      return `<li class="tap" data-k="${esc(k)}"><div class="cover folder-ico" style="--h:${hue(nome)}">${ICONS.folder}</div>
+      const chiave = [...parti, k].join('|');
+      const on = scelte.includes(chiave), sopra = !on && scelte.some((x) => chiave.startsWith(x + '|'));
+      return `<li class="tap" data-k="${esc(k)}"><button class="ord-sel ${on ? 'on' : sopra ? 'sopra' : ''}" style="--h:${hue(nome)}" data-sel="${esc(k)}" aria-label="${on ? 'Togli dalla scelta' : 'Scegli per il casuale'}" aria-pressed="${on}">${on || sopra ? '✓' : ''}</button>
         <div class="txt"><span class="name">${esc(nome)}</span><span class="muted small-text">${n.brani} brani${liv < 3 ? ` · ${n.playlist} playlist` : ''}${fatta ? ' · ✓ su Spotify' : ''}</span></div>
         <button class="play" data-play-k="${esc(k)}" aria-label="Ascolta ${esc(nome)}">▶</button></li>`;
     }).join('');
@@ -1949,6 +1957,20 @@ function disegnaOrdina(parti) {
     righe = nodo.map((t, i) => `<li class="tap" data-i="${i}"><img class="cover" src="${esc(t.image)}" alt="" loading="lazy">
       <div class="txt"><span class="name">${esc(t.name)}</span><span class="muted small-text">${esc(t.artists.map((a) => a.name).join(', '))}${info.get(t.uri).auto ? '' : ' · scelto da te'}</span></div>
       <button class="small" data-cor="${i}" aria-label="Cambia mood o lingua">⋯</button></li>`).join('');
+  }
+  // barra in basso: casuale su tutte le playlist scelte (anche da generi, lingue e artisti diversi)
+  const barra = document.getElementById('ord-barra');
+  const branoDi = (p) => { let n = radice; for (let i = 0; i < p.length && n; i++) n = i === 3 ? n.moods?.get(p[i]) : n.get?.(p[i]); return n ? ordina.tuttiIBrani(n) : null; };
+  const valide = scelte.filter((x) => branoDi(x.split('|')));
+  if (valide.length !== scelte.length) ordSalvaScelte(valide);
+  const daSuonare = () => [...new Map(valide.flatMap((x) => branoDi(x.split('|'))).map((t) => [t.uri, t])).values()];
+  if (barra) {
+    barra.hidden = !valide.length;
+    barra.innerHTML = valide.length ? `<button class="ghost" data-sel-via aria-label="Togli tutte le scelte">✕</button><button class="primary" data-sel-play>▶ Casuale · ${valide.length} ${valide.length === 1 ? 'scelta' : 'scelte'} (${daSuonare().length} brani)</button>` : '';
+    barra.onclick = (ev) => {
+      if (ev.target.closest('[data-sel-via]')) { ordSalvaScelte([]); disegnaOrdina(parti); return; }
+      if (ev.target.closest('[data-sel-play]')) suona(daSuonare(), `${valide.length} ${valide.length === 1 ? 'playlist' : 'playlist insieme'} in casuale`);
+    };
   }
   const corpo = document.getElementById('ord-corpo');
   corpo.innerHTML = `<section class="card"><ul class="list ord">${righe || '<p class="muted">Niente qui.</p>'}</ul></section>`;
@@ -1987,7 +2009,16 @@ function disegnaOrdina(parti) {
       vai([g2, parti[1], parti[2]]);
     });
   });
-  corpo.addEventListener('click', (ev) => {
+  corpo.onclick = (ev) => {                 // onclick (non addEventListener): la pagina si ridisegna spesso, un solo ascoltatore
+    const sb = ev.target.closest('[data-sel]');
+    if (sb) {
+      const ch = [...parti, sb.dataset.sel].join('|');
+      let x = ordScelte();
+      if (x.includes(ch)) x = x.filter((y) => y !== ch);
+      else if (x.some((y) => ch.startsWith(y + '|'))) { toast('È già dentro una scelta più grande'); return; }
+      else x = [...x.filter((y) => !y.startsWith(ch + '|')), ch];   // scegliendo il genere intero, le sue parti scelte prima non servono più
+      ordSalvaScelte(x); disegnaOrdina(parti); return;
+    }
     const pk = ev.target.closest('[data-play-k]');
     if (pk) { const k = pk.dataset.playK; const v = liv === 3 ? nodo.moods.get(k) : nodo.get(k); suona(ordina.tuttiIBrani(v), 'in casuale'); return; }
     const cor = ev.target.closest('[data-cor]');
@@ -2010,7 +2041,7 @@ function disegnaOrdina(parti) {
     if (!li) return;
     if (liv === 4) { const i = Number(li.dataset.i); suona(nodo, nodo[i].name, i); return; }
     vai([...parti, li.dataset.k]);
-  });
+  };
 }
 
 function route() {

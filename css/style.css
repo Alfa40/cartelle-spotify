@@ -797,3 +797,12 @@ li.scorre.esce { transition: opacity .2s; opacity: 0; }
 .crumbs { margin: 0 0 4px; line-height: 1.6; }
 .crumbs .link { padding: 0; font-weight: 800; }
 .ord .cover { flex-shrink: 0; }
+/* scelta di più playlist per il casuale */
+.ord-sel { flex: 0 0 auto; width: 46px; height: 46px; border-radius: 50%; padding: 0; margin: 0;
+  border: 2.5px solid hsl(var(--h) 45% 62%); background: hsl(var(--h) 70% 94%); color: #fff;
+  font-size: 1.3rem; font-weight: 900; display: grid; place-items: center; box-shadow: none; }
+.ord-sel.on { background: var(--accent, #14a08a); border-color: var(--accent, #14a08a); }
+.ord-sel.sopra { background: hsl(var(--h) 30% 80%); border-color: transparent; color: rgba(255,255,255,.9); }
+@media (prefers-color-scheme: dark) { .ord-sel:not(.on):not(.sopra) { background: hsl(var(--h) 25% 22%); } }
+body:has(#ord-barra:not([hidden])) #ord-corpo { padding-bottom: 96px; }
+.bottom-bar[hidden] { display: none; }
