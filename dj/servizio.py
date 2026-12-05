@@ -241,8 +241,8 @@ def ordina_ascolta() -> None:
                 cmd = f'"{PYTHON}" -W ignore "{DJ}" ordina'
                 r = subprocess.run(["node", CODA, "--ram=6", "--gruppo=gpu", "--nome=ascolto anteprime", "--", cmd],
                                    capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NASCOSTO)
-                riga = next((x for x in (r.stdout or "").splitlines() if x.startswith("Ascoltate")), (r.stderr or "errore").strip()[-200:])
-                log(f"Ordina: {riga}")
+                righe = [x for x in (r.stdout or "").splitlines() if x.startswith("Ascoltate")]
+                log(f"Ordina: {righe[-1] if righe else (r.stderr or 'errore').strip()[-200:]}")
                 if r.returncode:
                     time.sleep(600)
                 continue
