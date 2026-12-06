@@ -3,7 +3,7 @@
 // - Lingua e mood: il PC ascolta l'anteprima di 30 s di ogni brano (lingua con Whisper; energia, ritmo,
 //   tonalità…), qui si confrontano i brani tra loro. Senza anteprima si usa quello che vale per l'artista.
 // - Puoi correggere a mano lingua e mood di un brano (e il genere di un artista): vince sempre la tua scelta.
-import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=45';
+import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=46';
 
 const K = 'sp_ordina', KM = 'sp_ordina_mio';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -48,7 +48,7 @@ export function scegliGenereArtista(id, fam) { const m = mio(); if (fam) m.a[id]
 // ---------- genere ----------
 // il più preciso vince: "trap italiana" è Trap prima che Rap
 const PRIORITA = ['drill', 'trap', 'neomelodico', 'smoothjazz', 'afro', 'latin', 'reggae', 'house', 'techno', 'metal', 'punk', 'lofi',
-  'cantautori', 'funk', 'dance', 'electronic', 'rnb', 'rap', 'jazz', 'indie', 'rock', 'soundtrack', 'classical', 'gospel', 'blues', 'folk', 'pop'];
+  'cantautori', 'funk', 'dance', 'electronic', 'rnb', 'hiphop', 'rap', 'jazz', 'indie', 'rock', 'soundtrack', 'classical', 'gospel', 'blues', 'folk', 'pop'];
 const primo = (fams) => PRIORITA.find((f) => fams.includes(f)) || fams[0] || null;
 const EXTRA_IT = [[/alternativ/, 'indie'], [/film|giochi|games/, 'soundtrack'], [/latin/, 'latin'], [/brasil|flamenco|sertanej|samba|pagode/, 'latin'], [/variet|italian/, 'pop'], [/asia|k pop|j pop/, 'pop'], [/colonn[ae] sonor|soundtrack/, 'soundtrack'], [/singer|cantautor/, 'cantautori'], [/r&b|soul/, 'rnb'], [/hip.?hop|rap/, 'rap']];
 function daITunes(g) {

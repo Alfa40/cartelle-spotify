@@ -384,7 +384,7 @@ def ascolta_tutte(log=print) -> int:
 # che fanno eccezione: lingua diversa, genere molto diverso, oppure artista principale diverso dal primo nome
 # (es. album di produttori). Si fa a gruppi di artisti; i risultati restano in dati/ordina/controllo.json.
 CONTROLLO = CART / "controllo.json"
-GENERI = {"rap": "Rap / Hip hop", "trap": "Trap", "drill": "Drill", "pop": "Pop", "rnb": "R&B / Soul", "jazz": "Jazz",
+GENERI = {"rap": "Rap (moderno, street, mainstream)", "hiphop": "Hip hop (classico, boom bap, old school, conscious, underground)", "trap": "Trap", "drill": "Drill", "pop": "Pop", "rnb": "R&B / Soul", "jazz": "Jazz",
           "smoothjazz": "Smooth jazz", "funk": "Funk / Disco", "dance": "Dance / EDM", "house": "House", "techno": "Techno",
           "electronic": "Elettronica", "latin": "Reggaeton / Latino", "afro": "Afro / Amapiano", "reggae": "Reggae / Dancehall",
           "rock": "Rock", "metal": "Metal", "punk": "Punk / Emo", "indie": "Indie", "cantautori": "Cantautori",
@@ -393,7 +393,9 @@ GENERI = {"rap": "Rap / Hip hop", "trap": "Trap", "drill": "Drill", "pop": "Pop"
 ISTRUZIONI_CONTROLLO = """Ti do degli artisti presi dalla libreria musicale di un utente italiano, con i loro brani.
 Per ogni artista decidi:
 - "g": il genere principale, uno di questi id: %(generi)s.
-  Sii preciso: trap e drill non sono "rap" generico; la musica napoletana neomelodica è "neomelodico".
+  Sii preciso: trap e drill non sono "rap" generico; "rap" è il rap moderno (street, mainstream, anni 2010-2020),
+  "hiphop" è l'hip hop classico (boom bap, old school, conscious, underground, campionamenti jazz/soul);
+  la musica napoletana neomelodica è "neomelodico".
 - "l": la lingua in cui canta di solito (codice ISO 639-1, es. it, en, es, pt, fr; "strum" se fa musica strumentale).
 - "c": quanto sei sicuro, da 1 (poco) a 3 (molto).
 - "b": SOLO i brani che fanno eccezione, con il titolo scritto esattamente come te lo do:

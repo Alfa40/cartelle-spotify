@@ -1,13 +1,14 @@
 // Generi "semplici" (rap, trap, jazz...), mood (vivace, aggressivo...) e valutazioni dei brani.
 // Spotify non dà più l'energia o la ballabilità dei brani: il mood parte da un'ipotesi fatta sul genere
 // e diventa più preciso con le tue valutazioni (brano per brano e, di riflesso, artista per artista).
-import { genresOf } from './library.js?v=45';
+import { genresOf } from './library.js?v=46';
 
 // ---------- Famiglie di generi ----------
 // Spotify dà generi molto precisi ("trap italiana", "italian hip hop"...): li raggruppiamo.
 // Un brano può stare in più famiglie (es. trap italiana → Trap e Rap / Hip hop).
 export const FAMILIES = [
-  { id: 'rap', name: 'Rap / Hip hop', re: /hip ?hop|\brap\b|boom bap|grime/, moods: ['sportivo', 'notturno'] },
+  { id: 'rap', name: 'Rap', re: /hip ?hop|\brap\b|grime/, moods: ['sportivo', 'notturno'] },
+  { id: 'hiphop', name: 'Hip hop', re: /boom bap|old school|golden age|conscious|underground hip hop|jazz rap|east coast hip hop|hardcore hip hop/, moods: ['notturno', 'rilassato'] },
   { id: 'trap', name: 'Trap', re: /\btrap\b/, moods: ['aggressivo', 'sportivo', 'notturno'] },
   { id: 'drill', name: 'Drill', re: /\bdrill\b/, moods: ['aggressivo', 'sportivo'] },
   { id: 'pop', name: 'Pop', re: /\bpop\b|k-pop/, moods: ['vivace', 'felice'] },
