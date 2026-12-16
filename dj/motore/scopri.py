@@ -46,7 +46,38 @@ def _artista_deezer(nome: str) -> dict | None:
     return next((x for x in lista if _norm(x.get("name")) == _norm(nome)), lista[0] if lista else None)
 
 
+def _su_spotify(t: str, a: str, token: str):
+    """Il brano giusto su Spotify (col permesso del telefono, valido un'ora): dict, None (non c'è) o "stop"."""
+    import re
+    import urllib.error
+    q = f"track:{re.sub(r'\s*[\(\[].*?[\)\]]', '', t)} artist:{a}"
+    url = "https://api.spotify.com/v1/search?" + urllib.parse.urlencode({"q": q, "type": "track", "limit": "10"})
+    for _ in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}), timeout=20) as r:
+                d = json.loads(r.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                time.sleep(min(30, int(e.headers.get("Retry-After") or 3)))
+                continue
+            return "stop"                             # permesso scaduto o limite di Spotify: ci pensa il telefono
+        except Exception:
+            time.sleep(2)
+    else:
+        return "stop"
+    nt, na = _norm(t), _norm(a)
+    for x in (d.get("tracks") or {}).get("items") or []:
+        n = _norm(x.get("name"))
+        if (n == nt or n.startswith(nt) or nt.startswith(n)) and any(na in _norm(y["name"]) or _norm(y["name"]) in na for y in x.get("artists", [])):
+            imm = (x.get("album") or {}).get("images") or []
+            return {"uri": x["uri"], "name": x["name"], "artists": [{"id": y["id"], "name": y["name"]} for y in x["artists"]],
+                    "image": imm[-1]["url"] if imm else ""}
+    return None
+
+
 def _lavora(id_: str, seme: dict, log) -> None:
+    token = seme.pop("token", "") or ""          # il permesso di Spotify non si salva da nessuna parte
     d = {"stato": "cerco", "creato": time.time(), "seme": seme, "candidati": []}
     _salva(id_, d)
     noti_a, noti_b = _conosciuti()
@@ -163,7 +194,19 @@ def _lavora(id_: str, seme: dict, log) -> None:
                 ordina.controlla_gruppo(gr, log)
     except Exception as e:
         log(f"Scopri (controllo): {str(e)[:150]}")
-    d.update(stato="pronto", candidati=[{"k": k, "p": round(pesi[k], 4), "cover": info[k]["cover"], "noto": info[k]["noto"]} for k in scelti])
+    cand = [{"k": k, "p": round(pesi[k], 4), "cover": info[k]["cover"], "noto": info[k]["noto"]} for k in scelti]
+    # su Spotify: così la ricerca finisce anche se sul telefono l'app è chiusa o in sottofondo
+    if token:
+        for i, c in enumerate(cand):
+            d["stato"] = f"cerco su Spotify ({i + 1} di {len(cand)})"
+            if i % 5 == 0:
+                _salva(id_, d)
+            sp = _su_spotify(info[c["k"]]["t"], info[c["k"]]["a"], token)
+            if sp == "stop":
+                break
+            c["sp"] = sp
+            time.sleep(0.1)
+    d.update(stato="pronto", candidati=cand)
     _salva(id_, d)
 
 

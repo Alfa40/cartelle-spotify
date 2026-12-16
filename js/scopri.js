@@ -2,9 +2,9 @@
 // Le candidate le trova il PC (Deezer: artisti simili e radio) e le esamina come in "Ordina" (genere, lingua, mood);
 // qui si tengono quelle che somigliano alla partenza, secondo le tue regole, e si cercano su Spotify per farle partire.
 // 👍 / 👎 insegnano: artisti e generi che ti piacciono salgono, quelli che non ti piacciono scendono o spariscono.
-import { spotify } from './api.js?v=47';
-import { norm } from './catalog.js?v=47';
-import * as ordina from './ordina.js?v=47';
+import { spotify } from './api.js?v=48';
+import { norm } from './catalog.js?v=48';
+import * as ordina from './ordina.js?v=48';
 
 const KV = 'sp_scopri_voti', KU = 'sp_scopri_uri', KO = 'sp_scopri_opz';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -46,6 +46,7 @@ export function scegli(candidati, prof, o) {
 // Spotify cerca al massimo 10 risultati: si prova titolo + artista, si tiene quello con titolo e artista giusti.
 export async function suSpotify(c) {
   const cache = read(KU, {});
+  if (c.sp !== undefined) { cache[c.k] = c.sp; write(KU, cache); return c.sp; }   // già trovato dal PC
   if (c.k in cache) return cache[c.k];
   const titolo = norm(c.t), artista = norm(c.a);
   let uri = null;

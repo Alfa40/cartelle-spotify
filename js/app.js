@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=47';
-import * as api from './api.js?v=47';
-import * as folders from './folders.js?v=47';
-import * as lib from './library.js?v=47';
-import * as crit from './criteria.js?v=47';
-import * as catalog from './catalog.js?v=47';
-import * as tags from './tags.js?v=47';
-import { ICONS } from './icons.js?v=47';
-import * as dj from './dj.js?v=47';
-import * as spesa from './spesa.js?v=47';
-import * as studio from './studio.js?v=47';
-import { elencoBrani } from './brani.js?v=47';
-import * as ordina from './ordina.js?v=47';
-import * as scopri from './scopri.js?v=47';
+import * as auth from './auth.js?v=48';
+import * as api from './api.js?v=48';
+import * as folders from './folders.js?v=48';
+import * as lib from './library.js?v=48';
+import * as crit from './criteria.js?v=48';
+import * as catalog from './catalog.js?v=48';
+import * as tags from './tags.js?v=48';
+import { ICONS } from './icons.js?v=48';
+import * as dj from './dj.js?v=48';
+import * as spesa from './spesa.js?v=48';
+import * as studio from './studio.js?v=48';
+import { elencoBrani } from './brani.js?v=48';
+import * as ordina from './ordina.js?v=48';
+import * as scopri from './scopri.js?v=48';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -2131,18 +2131,28 @@ async function showScopri(fonte) {
     const lavora = async () => { while (i < scelte.length && mio === cercaId && stillHere()) { const c = scelte[i++]; if (c.sp !== undefined) continue; try { c.sp = await scopri.suSpotify(c); } catch { c.sp = undefined; return; } disegnaRis(); } };
     await Promise.all([lavora(), lavora(), lavora()]);
   };
-  const cerca = async () => {
+  // l'ultima ricerca di ogni partenza resta sul PC: tornando nella pagina (anche dopo aver chiuso l'app) si ritrova
+  const ULT = 'sp_scopri_ultime';
+  const ultime = () => { try { return JSON.parse(localStorage.getItem(ULT)) || {}; } catch { return {}; } };
+  const cerca = async (ripresa = null) => {
     ris.hidden = false; barra.hidden = true; candidati = null;
-    ris.innerHTML = '<p class="muted" id="sc-stato">Chiedo al PC…</p>';
+    ris.innerHTML = `<p class="muted" id="sc-stato">${ripresa ? 'Riprendo l’ultima ricerca…' : 'Chiedo al PC…'}</p><p class="muted small-text">Puoi anche uscire dall'app: il PC continua da solo e quando torni qui trovi il risultato.</p>`;
     try {
-      const { id } = await dj.scopriAvvia({ artisti: prof.artisti, novita: o.novita, quanti: o.quanti });
-      for (let k = 0; k < 120 && stillHere(); k++) {
-        await new Promise((r) => setTimeout(r, 2500));
+      let id = ripresa;
+      if (!id) {
+        const token = await auth.getAccessToken().catch(() => '');      // il PC cerca anche su Spotify (permesso valido un'ora, non salvato)
+        id = (await dj.scopriAvvia({ artisti: prof.artisti, novita: o.novita, quanti: o.quanti, token })).id;
+        const u = ultime(); u[fonte] = { id, quando: Date.now() };
+        for (const [k, v] of Object.entries(u)) if (Date.now() - v.quando > 7 * 864e5) delete u[k];
+        localStorage.setItem(ULT, JSON.stringify(u));
+      }
+      for (let k = 0; k < 400 && stillHere(); k++) {
+        if (k) await new Promise((r) => setTimeout(r, 2500));
         const st = await dj.scopriStato(id).catch(() => null);
         if (!st) continue;
         const el = document.getElementById('sc-stato'); if (el) el.textContent = `Il PC sta lavorando: ${st.stato}…`;
         if (st.stato === 'errore') throw new Error(st.messaggio || 'errore sul PC');
-        if (st.stato === 'pronto') { candidati = st.candidati; break; }
+        if (st.stato === 'pronto') { candidati = st.candidati.map((c) => ('sp' in c ? c : { ...c, sp: undefined })); break; }
       }
       if (!candidati) throw new Error('il PC ci mette troppo, riprova');
     } catch (e) { if (stillHere()) ris.innerHTML = `<p class="error">Non riesco: ${esc(e.message)}. Il PC è acceso?</p>`; return; }
@@ -2151,6 +2161,7 @@ async function showScopri(fonte) {
     if (!candidati.length) { ris.innerHTML = '<p>Nessuna canzone nuova trovata: prova con “Misto” o “Anche dei miei artisti”.</p>'; return; }
     filtra();
   };
+  { const u = ultime()[fonte]; if (u && Date.now() - u.quando < 7 * 864e5) cerca(u.id); }
   testa.onclick = (ev) => {
     const b = ev.target.closest('[data-o],[data-t],#sc-cerca'); if (!b) return;
     if (b.id === 'sc-cerca') { cerca(); return; }
