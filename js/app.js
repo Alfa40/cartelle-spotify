@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=48';
-import * as api from './api.js?v=48';
-import * as folders from './folders.js?v=48';
-import * as lib from './library.js?v=48';
-import * as crit from './criteria.js?v=48';
-import * as catalog from './catalog.js?v=48';
-import * as tags from './tags.js?v=48';
-import { ICONS } from './icons.js?v=48';
-import * as dj from './dj.js?v=48';
-import * as spesa from './spesa.js?v=48';
-import * as studio from './studio.js?v=48';
-import { elencoBrani } from './brani.js?v=48';
-import * as ordina from './ordina.js?v=48';
-import * as scopri from './scopri.js?v=48';
+import * as auth from './auth.js?v=49';
+import * as api from './api.js?v=49';
+import * as folders from './folders.js?v=49';
+import * as lib from './library.js?v=49';
+import * as crit from './criteria.js?v=49';
+import * as catalog from './catalog.js?v=49';
+import * as tags from './tags.js?v=49';
+import { ICONS } from './icons.js?v=49';
+import * as dj from './dj.js?v=49';
+import * as spesa from './spesa.js?v=49';
+import * as studio from './studio.js?v=49';
+import { elencoBrani } from './brani.js?v=49';
+import * as ordina from './ordina.js?v=49';
+import * as scopri from './scopri.js?v=49';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -368,11 +368,19 @@ function showHome() {
   document.getElementById('btn-scopri').onclick = () => {
     const mie = state.playlists.filter(isMine), cart = folders.list();
     const s = sheet(`<h3>🔭 Scopri musica nuova simile a…</h3>
+      <div id="sc-ultime"></div>
       <button class="primary" data-da="ora">🎧 Il brano in ascolto</button>
       <p class="muted small-text">Oppure parti da un genere, una lingua o un artista in “Ordina la mia musica” (tasto 🔭 Scopri).</p>
       ${cart.length ? `<h4>Cartelle</h4><div class="chips">${cart.map((f) => `<button class="chip" data-da="cart:${esc(f.id)}">📁 ${esc(f.name)}</button>`).join('')}</div>` : ''}
       <h4>Playlist</h4><div class="chips">${mie.map((p) => `<button class="chip" data-da="pl:${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`);
     s.el.addEventListener('click', (ev) => { const b = ev.target.closest('[data-da]'); if (b) { s.close(); location.hash = '#/scopri/' + encodeURIComponent(b.dataset.da); } });
+    // le ricerche già fatte restano sul PC: si riaprono da qui per ascoltarle e votarle
+    if (dj.configured()) dj.scopriElenco().then((l) => {
+      const box = s.el.querySelector('#sc-ultime'); if (!box || !l?.length) return;
+      const quando = (t) => { const d = new Date(t * 1000), oggi = new Date(); const ore = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+        return d.toDateString() === oggi.toDateString() ? `oggi ${ore}` : d.toDateString() === new Date(Date.now() - 864e5).toDateString() ? `ieri ${ore}` : d.toLocaleDateString('it-IT', { day: 'numeric', month: 'numeric' }); };
+      box.innerHTML = `<h4>Le tue ricerche</h4><ul class="list">${l.slice(0, 6).map((x) => `<li class="tap" data-da="id:${esc(x.id)}"><div class="txt"><span class="name">${esc(x.nome || x.artisti.join(', '))}</span><span class="muted small-text">${quando(x.creato)} · ${x.stato === 'pronto' ? `${x.n} canzoni` : esc(x.stato)}</span></div></li>`).join('')}</ul>`;
+    }).catch(() => {});
   };
   app.querySelector('.moods').addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-play-m]');
@@ -2071,10 +2079,17 @@ async function showScopri(fonte) {
   const testa = document.getElementById('sc-testa'), ris = document.getElementById('sc-ris'), barra = document.getElementById('sc-barra');
   if (!dj.configured()) { testa.innerHTML = '<p>Per scoprire musica nuova serve il PC del DJ AI: collegalo nella pagina DJ AI.</p>'; return; }
   // 1) i brani di partenza
-  let nome = '', pool = [], plDest = null;
+  let nome = '', pool = [], plDest = null, riapri = null, semeArt = null;
+  const ULT = 'sp_scopri_ultime';
+  const ultime = () => { try { return JSON.parse(localStorage.getItem(ULT)) || {}; } catch { return {}; } };
   try {
     const [tipo, ...resto] = fonte.split(':'), id = resto.join(':');
-    if (tipo === 'pl') { const p = byId(id); if (!p) throw new Error('Playlist non trovata'); nome = p.name; plDest = isMine(p) ? p : null; pool = await lib.buildPool([p]); }
+    if (tipo === 'id') {                 // una ricerca già fatta (da "Le tue ricerche")
+      const st = await dj.scopriStato(id); if (!st) throw new Error('Ricerca non trovata sul PC');
+      const f = st.seme?.fonte;
+      if (f && f !== 'ora') { const u = ultime(); u[f] = { id, quando: Date.now() }; localStorage.setItem(ULT, JSON.stringify(u)); location.replace('#/scopri/' + encodeURIComponent(f)); return; }
+      riapri = id; nome = st.seme?.nome || (st.seme?.artisti || []).slice(0, 3).map((a) => a.n).join(', '); semeArt = st.seme?.artisti || [];
+    } else if (tipo === 'pl') { const p = byId(id); if (!p) throw new Error('Playlist non trovata'); nome = p.name; plDest = isMine(p) ? p : null; pool = await lib.buildPool([p]); }
     else if (tipo === 'cart') { const f = folders.get(id); if (!f) throw new Error('Cartella non trovata'); nome = '📁 ' + f.name; pool = await lib.buildPool(f.playlists.map(byId).filter((p) => p && isMine(p))); }
     else if (tipo === 'ord') {
       if (!ordPool) { testa.innerHTML = '<p class="muted">Leggo la tua musica…</p>'; ordPool = await poolFor('all'); ordQuando = Date.now(); }
@@ -2087,8 +2102,8 @@ async function showScopri(fonte) {
     }
   } catch (e) { if (stillHere()) testa.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
   if (!stillHere()) return;
-  if (!pool.length) { testa.innerHTML = '<p>Qui non ci sono brani da cui partire.</p>'; return; }
-  const prof = ordina.profilo(pool);
+  if (!pool.length && !riapri) { testa.innerHTML = '<p>Qui non ci sono brani da cui partire.</p>'; return; }
+  const prof = riapri ? { generi: new Set(), lingue: new Set(), moods: new Set(), artisti: semeArt } : ordina.profilo(pool);
   if (fonte === 'ora') prof.artisti = pool[0].artists.map((a) => ({ n: a.name, peso: 1 }));
   const o = scopri.opzioni();
   let candidati = null, scelte = [], cercaId = 0;
@@ -2097,10 +2112,10 @@ async function showScopri(fonte) {
   const elenco = (set, f) => [...set].map(f).join(', ');
   const disegnaTesta = () => {
     testa.innerHTML = `<h2>🔭 Scopri musica nuova</h2>
-      <p class="muted small-text">Simile a <b>${esc(nome)}</b> · ${pool.length} brani · artisti di partenza: ${esc(prof.artisti.slice(0, 5).map((a) => a.n).join(', '))}${prof.artisti.length > 5 ? '…' : ''}</p>
+      <p class="muted small-text">Simile a <b>${esc(nome)}</b>${pool.length ? ` · ${pool.length} brani` : ''} · artisti di partenza: ${esc(prof.artisti.slice(0, 5).map((a) => a.n).join(', '))}${prof.artisti.length > 5 ? '…' : ''}</p>
       <h4>Quanta novità</h4><div class="chips">${chip('novita', 'nuovi', 'Solo artisti nuovi')}${chip('novita', 'misto', 'Misto')}${chip('novita', 'noti', 'Anche dei miei artisti')}</div>
-      <h4>Tue canzoni in mezzo</h4><div class="chips">${chip('mix', 0, 'Nessuna')}${chip('mix', 4, '1 ogni 4')}${chip('mix', 2, '1 ogni 2')}</div>
-      <h4>Simili per</h4><div class="chips">${tog('genere', 'Genere', elenco(prof.generi, ordina.genereNome))}${tog('lingua', 'Lingua', elenco(prof.lingue, (l) => senzaEmoji(ordina.linguaNome(l))))}${tog('mood', 'Mood', elenco(prof.moods, (m) => senzaEmoji(ordina.moodNome(m))))}</div>
+      ${pool.length ? `<h4>Tue canzoni in mezzo</h4><div class="chips">${chip('mix', 0, 'Nessuna')}${chip('mix', 4, '1 ogni 4')}${chip('mix', 2, '1 ogni 2')}</div>
+      <h4>Simili per</h4><div class="chips">${tog('genere', 'Genere', elenco(prof.generi, ordina.genereNome))}${tog('lingua', 'Lingua', elenco(prof.lingue, (l) => senzaEmoji(ordina.linguaNome(l))))}${tog('mood', 'Mood', elenco(prof.moods, (m) => senzaEmoji(ordina.moodNome(m))))}</div>` : ''}
       <h4>Quante</h4><div class="chips">${chip('quanti', 15, '15')}${chip('quanti', 30, '30')}${chip('quanti', 60, '60')}</div>
       <button class="primary" id="sc-cerca">🔭 ${candidati ? 'Cerca di nuovo' : 'Cerca'}</button>`;
   };
@@ -2116,7 +2131,7 @@ async function showScopri(fonte) {
         <div class="txt"><span class="name">${esc(c.t)}</span><span class="muted small-text">${esc(c.a)}${c.noto ? ' · lo conosci' : ''}${tag(c) ? ' · ' + esc(tag(c)) : ''}${c.sp === undefined ? ' · cerco su Spotify…' : c.sp === null ? ' · non è su Spotify' : ''}</span></div>
         ${c.sp ? `<div class="sc-voti"><button class="small ${c.v > 0 ? 'on' : ''}" data-v="1" aria-label="Mi piace">👍</button><button class="small" data-v="-1" aria-label="Non mi piace">👎</button><button class="small" data-add aria-label="Aggiungi alla playlist">＋</button></div>` : ''}</li>`).join('')}</ul>`;
     barra.hidden = !trovate.length;
-    barra.innerHTML = trovate.length ? `<button class="primary" data-sc-play>▶ Ascolta ${trovate.length} nuove${o.mix ? ' + tue' : ''}</button>` : '';
+    barra.innerHTML = trovate.length ? `<button class="primary" data-sc-play>▶ Ascolta ${trovate.length} nuove${o.mix && pool.length ? ' + tue' : ''}</button>` : '';
   };
   const suona = (da = 0) => {
     const nuove = scelte.filter((c) => c.sp).map((c) => c.sp.uri);
@@ -2132,8 +2147,6 @@ async function showScopri(fonte) {
     await Promise.all([lavora(), lavora(), lavora()]);
   };
   // l'ultima ricerca di ogni partenza resta sul PC: tornando nella pagina (anche dopo aver chiuso l'app) si ritrova
-  const ULT = 'sp_scopri_ultime';
-  const ultime = () => { try { return JSON.parse(localStorage.getItem(ULT)) || {}; } catch { return {}; } };
   const cerca = async (ripresa = null) => {
     ris.hidden = false; barra.hidden = true; candidati = null;
     ris.innerHTML = `<p class="muted" id="sc-stato">${ripresa ? 'Riprendo l’ultima ricerca…' : 'Chiedo al PC…'}</p><p class="muted small-text">Puoi anche uscire dall'app: il PC continua da solo e quando torni qui trovi il risultato.</p>`;
@@ -2141,7 +2154,7 @@ async function showScopri(fonte) {
       let id = ripresa;
       if (!id) {
         const token = await auth.getAccessToken().catch(() => '');      // il PC cerca anche su Spotify (permesso valido un'ora, non salvato)
-        id = (await dj.scopriAvvia({ artisti: prof.artisti, novita: o.novita, quanti: o.quanti, token })).id;
+        id = (await dj.scopriAvvia({ artisti: prof.artisti, novita: o.novita, quanti: o.quanti, token, fonte: riapri ? '' : fonte, nome })).id;
         const u = ultime(); u[fonte] = { id, quando: Date.now() };
         for (const [k, v] of Object.entries(u)) if (Date.now() - v.quando > 7 * 864e5) delete u[k];
         localStorage.setItem(ULT, JSON.stringify(u));
@@ -2161,7 +2174,8 @@ async function showScopri(fonte) {
     if (!candidati.length) { ris.innerHTML = '<p>Nessuna canzone nuova trovata: prova con “Misto” o “Anche dei miei artisti”.</p>'; return; }
     filtra();
   };
-  { const u = ultime()[fonte]; if (u && Date.now() - u.quando < 7 * 864e5) cerca(u.id); }
+  if (riapri) cerca(riapri);
+  else if (fonte !== 'ora') { const u = ultime()[fonte]; if (u && Date.now() - u.quando < 7 * 864e5) cerca(u.id); }   // "brano in ascolto": ogni volta è un brano diverso
   testa.onclick = (ev) => {
     const b = ev.target.closest('[data-o],[data-t],#sc-cerca'); if (!b) return;
     if (b.id === 'sc-cerca') { cerca(); return; }

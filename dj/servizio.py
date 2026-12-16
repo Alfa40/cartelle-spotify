@@ -538,6 +538,9 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/ordina":
             from motore import ordina
             return self._json(ordina.stato())
+        if p == "/api/scopri":
+            from motore import scopri
+            return self._json(scopri.elenco())
         m = re.match(r"^/api/scopri/(\w+)$", p)
         if m:
             from motore import scopri

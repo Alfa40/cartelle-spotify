@@ -224,6 +224,24 @@ def _prova(id_, seme, log):
         _salva(id_, {"stato": "errore", "messaggio": str(e)[:150], "candidati": []})
 
 
+def elenco(n: int = 12) -> list:
+    """Le ultime ricerche (le più nuove prima), per ritrovarle dal telefono."""
+    out = []
+    for f in sorted(SCOPERTE.glob("*.json"), key=lambda f: -f.stat().st_mtime):
+        try:
+            d = leggi(f)
+        except Exception:
+            continue
+        if not d.get("creato"):
+            continue
+        s = d.get("seme") or {}
+        out.append({"id": f.stem, "creato": d["creato"], "stato": d.get("stato", ""), "n": len(d.get("candidati") or []),
+                    "fonte": s.get("fonte", ""), "nome": s.get("nome", ""), "artisti": [a.get("n", "") for a in (s.get("artisti") or [])[:4]]})
+        if len(out) >= n:
+            break
+    return out
+
+
 def risultato(id_: str) -> dict | None:
     d = _lavori.get(id_) or (leggi(SCOPERTE / f"{id_}.json") if (SCOPERTE / f"{id_}.json").exists() else None)
     if not d:
@@ -234,4 +252,6 @@ def risultato(id_: str) -> dict | None:
     for c in d.get("candidati", []):
         b = r.get(c["k"], {})
         out.append({**c, "t": b.get("t", ""), "a": b.get("a", ""), "ms": b.get("ms", 0), **(st["brani"].get(c["k"]) or {})})
-    return {"stato": d.get("stato"), "messaggio": d.get("messaggio", ""), "candidati": out, "attesa": st["attesa"]}
+    s = d.get("seme") or {}
+    return {"stato": d.get("stato"), "messaggio": d.get("messaggio", ""), "candidati": out, "attesa": st["attesa"],
+            "seme": {"fonte": s.get("fonte", ""), "nome": s.get("nome", ""), "artisti": s.get("artisti") or []}}
