@@ -1,16 +1,17 @@
-import * as auth from './auth.js?v=46';
-import * as api from './api.js?v=46';
-import * as folders from './folders.js?v=46';
-import * as lib from './library.js?v=46';
-import * as crit from './criteria.js?v=46';
-import * as catalog from './catalog.js?v=46';
-import * as tags from './tags.js?v=46';
-import { ICONS } from './icons.js?v=46';
-import * as dj from './dj.js?v=46';
-import * as spesa from './spesa.js?v=46';
-import * as studio from './studio.js?v=46';
-import { elencoBrani } from './brani.js?v=46';
-import * as ordina from './ordina.js?v=46';
+import * as auth from './auth.js?v=47';
+import * as api from './api.js?v=47';
+import * as folders from './folders.js?v=47';
+import * as lib from './library.js?v=47';
+import * as crit from './criteria.js?v=47';
+import * as catalog from './catalog.js?v=47';
+import * as tags from './tags.js?v=47';
+import { ICONS } from './icons.js?v=47';
+import * as dj from './dj.js?v=47';
+import * as spesa from './spesa.js?v=47';
+import * as studio from './studio.js?v=47';
+import { elencoBrani } from './brani.js?v=47';
+import * as ordina from './ordina.js?v=47';
+import * as scopri from './scopri.js?v=47';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -315,6 +316,7 @@ function showHome() {
       <button id="btn-rate" class="tile t2"><span class="ico">${ICONS.headphones}</span><b>Valuta</b><small>il brano in ascolto</small></button>
       <button id="btn-new" class="tile t3"><span class="ico">${ICONS.folderPlus}</span><b>Nuova cartella</b><small>di playlist</small></button>
       <button id="btn-catalog" class="tile t4"><span class="ico">${ICONS.deck}</span><b>DJ AI</b><small>${catalogRun ? 'ricerca in corso…' : 'remix e mashup'}</small></button>
+      <button id="btn-scopri" class="tile t3 tile-largo"><span class="ico">${ICONS.dice}</span><b>Scopri musica nuova</b><small>simile alle tue playlist</small></button>
       <button id="btn-ordina" class="tile t5 tile-largo"><span class="ico">${ICONS.folder}</span><b>Ordina la mia musica</b><small>genere · lingua · artista · mood</small></button>
     </div>
 
@@ -363,6 +365,15 @@ function showHome() {
   document.getElementById('btn-rate').onclick = () => rateNowPlaying();
   document.getElementById('btn-catalog').onclick = () => { location.hash = '#/remix'; };
   document.getElementById('btn-ordina').onclick = () => { location.hash = '#/ordina'; };
+  document.getElementById('btn-scopri').onclick = () => {
+    const mie = state.playlists.filter(isMine), cart = folders.list();
+    const s = sheet(`<h3>🔭 Scopri musica nuova simile a…</h3>
+      <button class="primary" data-da="ora">🎧 Il brano in ascolto</button>
+      <p class="muted small-text">Oppure parti da un genere, una lingua o un artista in “Ordina la mia musica” (tasto 🔭 Scopri).</p>
+      ${cart.length ? `<h4>Cartelle</h4><div class="chips">${cart.map((f) => `<button class="chip" data-da="cart:${esc(f.id)}">📁 ${esc(f.name)}</button>`).join('')}</div>` : ''}
+      <h4>Playlist</h4><div class="chips">${mie.map((p) => `<button class="chip" data-da="pl:${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`);
+    s.el.addEventListener('click', (ev) => { const b = ev.target.closest('[data-da]'); if (b) { s.close(); location.hash = '#/scopri/' + encodeURIComponent(b.dataset.da); } });
+  };
   app.querySelector('.moods').addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-play-m]');
     if (btn) { playMood(crit.moods().find((m) => m.id === btn.dataset.playM)); return; }
@@ -407,6 +418,7 @@ function showFolder(id) {
       <p class="muted small-text">${nPlaylist(pls.length)} · ${on.length} spuntate per il casuale</p>
       <button id="btn-play" class="primary" ${on.length ? '' : 'disabled'}>▶ Casuale ${on.length === pls.length ? 'su tutto' : `su ${nPlaylist(on.length)}`}</button>
       <button id="btn-filters" class="primary soft" ${pls.length ? '' : 'disabled'}>🎛️ Casuale con filtri</button>
+      <button class="ghost" ${pls.length ? '' : 'disabled'} onclick="location.hash='#/scopri/cart:${esc(id)}'">🔭 Scopri musica nuova simile</button>
       ${others && on.length > 1 ? `<p class="muted small-text note">${others === 1 ? '1 playlist spuntata è' : `${others} playlist spuntate sono`} di altri: Spotify non ci fa leggere i loro brani, quindi nel mix vengono saltate.</p>` : ''}
       <div class="row tools">
         <button id="btn-edit" class="small">+ Aggiungi / togli playlist</button>
@@ -474,6 +486,7 @@ async function showPlaylist(id) {
         <h2>${esc(p.name)}</h2>
         <p class="muted small-text">${plSub(p)}</p>
         <button id="btn-shuffle" class="primary">▶ Casuale</button>
+        ${isMine(p) ? `<button class="ghost" onclick="location.hash='#/scopri/pl:${esc(p.id)}'">🔭 Scopri simili</button>` : ''}
       </div>
     </section>
     <section class="card">
@@ -1939,7 +1952,8 @@ function disegnaOrdina(parti) {
        <h2>${esc(nomi.at(-1))}</h2><p class="muted small-text">${q.brani} brani${liv < 4 ? ` · ${q.playlist} playlist` : ''}</p>
        <div class="row"><button class="primary" data-ord-play>▶ Casuale</button>
        ${liv >= 3 ? `<button class="ghost" data-ord-crea>＋ ${liv === 4 ? (fatte[parti.join('|')] ? 'Aggiorna su Spotify' : 'Crea su Spotify') : `Crea su Spotify (${q.playlist})`}</button>` : ''}
-       ${liv === 3 && parti[2] !== ordina.ALTRI ? '<button class="ghost" data-ord-genere>Genere…</button>' : ''}</div>`;
+       ${liv === 3 && parti[2] !== ordina.ALTRI ? '<button class="ghost" data-ord-genere>Genere…</button>' : ''}
+       <button class="ghost" data-ord-scopri>🔭 Scopri</button></div>`;
   // le righe
   let righe;
   if (liv < 4) {
@@ -1999,6 +2013,7 @@ function disegnaOrdina(parti) {
     }
     if (ok) { toast(`✓ ${ok === 1 ? 'Playlist pronta' : `${ok} playlist pronte`} su Spotify`); state.playlists = await api.myPlaylists().catch(() => state.playlists); disegnaOrdina(parti); }
   });
+  testa.querySelector('[data-ord-scopri]')?.addEventListener('click', () => { location.hash = '#/scopri/' + encodeURIComponent('ord:' + parti.join('|')); });
   testa.querySelector('[data-ord-genere]')?.addEventListener('click', () => {
     const s = sheet(`<h3>Genere di ${esc(nodo.nome)}</h3><div class="chips">${tags.FAMILIES.map((f) => `<button class="chip" data-g="${f.id}">${esc(f.name)}</button>`).join('')}</div>
       <div class="row"><button class="ghost" data-auto>Automatico</button></div>`);
@@ -2044,6 +2059,128 @@ function disegnaOrdina(parti) {
   };
 }
 
+// ---------- Scopri musica nuova ----------
+async function showScopri(fonte) {
+  btnLogout.hidden = false;
+  const here = location.hash;
+  const stillHere = () => location.hash === here;
+  app.innerHTML = `<button class="link back" onclick="history.length > 1 ? history.back() : (location.hash='')">← Indietro</button>
+    <section class="card" id="sc-testa"><p class="muted">Guardo da dove partire…</p></section>
+    <section class="card" id="sc-ris" hidden></section>
+    <div class="bottom-bar" id="sc-barra" hidden></div>`;
+  const testa = document.getElementById('sc-testa'), ris = document.getElementById('sc-ris'), barra = document.getElementById('sc-barra');
+  if (!dj.configured()) { testa.innerHTML = '<p>Per scoprire musica nuova serve il PC del DJ AI: collegalo nella pagina DJ AI.</p>'; return; }
+  // 1) i brani di partenza
+  let nome = '', pool = [], plDest = null;
+  try {
+    const [tipo, ...resto] = fonte.split(':'), id = resto.join(':');
+    if (tipo === 'pl') { const p = byId(id); if (!p) throw new Error('Playlist non trovata'); nome = p.name; plDest = isMine(p) ? p : null; pool = await lib.buildPool([p]); }
+    else if (tipo === 'cart') { const f = folders.get(id); if (!f) throw new Error('Cartella non trovata'); nome = '📁 ' + f.name; pool = await lib.buildPool(f.playlists.map(byId).filter((p) => p && isMine(p))); }
+    else if (tipo === 'ord') {
+      if (!ordPool) { testa.innerHTML = '<p class="muted">Leggo la tua musica…</p>'; ordPool = await poolFor('all'); ordQuando = Date.now(); }
+      const parti = id.split('|'); let n = ordina.albero(ordPool).radice; const nomi = [];
+      for (let i = 0; i < parti.length && n; i++) { n = i === 3 ? n.moods?.get(parti[i]) : n.get(parti[i]); if (n) nomi.push(i === 0 ? ordina.genereNome(parti[i]) : i === 1 ? ordina.linguaNome(parti[i]) : i === 2 ? n.nome : ordina.moodNome(parti[i])); }
+      if (!n) throw new Error('Non trovo questo gruppo in “Ordina”'); nome = nomi.join(' · '); pool = ordina.tuttiIBrani(n);
+    } else if (tipo === 'ora') {
+      const t = await api.nowPlaying(); if (!t) throw new Error('Su Spotify non sta suonando niente');
+      nome = `${t.name} – ${t.artists.map((a) => a.name).join(', ')}`; pool = [{ uri: t.uri, name: t.name, artists: t.artists.map((a) => ({ id: a.id, name: a.name })) }];
+    }
+  } catch (e) { if (stillHere()) testa.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+  if (!stillHere()) return;
+  if (!pool.length) { testa.innerHTML = '<p>Qui non ci sono brani da cui partire.</p>'; return; }
+  const prof = ordina.profilo(pool);
+  if (fonte === 'ora') prof.artisti = pool[0].artists.map((a) => ({ n: a.name, peso: 1 }));
+  const o = scopri.opzioni();
+  let candidati = null, scelte = [], cercaId = 0;
+  const chip = (k, v, t) => `<button class="chip ${String(o[k]) === String(v) ? 'on' : ''}" data-o="${k}" data-v="${v}">${t}</button>`;
+  const tog = (k, t, fra) => `<button class="chip ${o[k] ? 'on' : ''}" data-t="${k}">${o[k] ? '✓ ' : ''}${t}${fra ? ` <small>${esc(fra)}</small>` : ''}</button>`;
+  const elenco = (set, f) => [...set].map(f).join(', ');
+  const disegnaTesta = () => {
+    testa.innerHTML = `<h2>🔭 Scopri musica nuova</h2>
+      <p class="muted small-text">Simile a <b>${esc(nome)}</b> · ${pool.length} brani · artisti di partenza: ${esc(prof.artisti.slice(0, 5).map((a) => a.n).join(', '))}${prof.artisti.length > 5 ? '…' : ''}</p>
+      <h4>Quanta novità</h4><div class="chips">${chip('novita', 'nuovi', 'Solo artisti nuovi')}${chip('novita', 'misto', 'Misto')}${chip('novita', 'noti', 'Anche dei miei artisti')}</div>
+      <h4>Tue canzoni in mezzo</h4><div class="chips">${chip('mix', 0, 'Nessuna')}${chip('mix', 4, '1 ogni 4')}${chip('mix', 2, '1 ogni 2')}</div>
+      <h4>Simili per</h4><div class="chips">${tog('genere', 'Genere', elenco(prof.generi, ordina.genereNome))}${tog('lingua', 'Lingua', elenco(prof.lingue, (l) => senzaEmoji(ordina.linguaNome(l))))}${tog('mood', 'Mood', elenco(prof.moods, (m) => senzaEmoji(ordina.moodNome(m))))}</div>
+      <h4>Quante</h4><div class="chips">${chip('quanti', 15, '15')}${chip('quanti', 30, '30')}${chip('quanti', 60, '60')}</div>
+      <button class="primary" id="sc-cerca">🔭 ${candidati ? 'Cerca di nuovo' : 'Cerca'}</button>`;
+  };
+  disegnaTesta();
+  const tag = (c) => [c.cls.g && ordina.genereNome(c.cls.g), c.cls.l && senzaEmoji(ordina.linguaNome(c.cls.l)), c.cls.m && ordina.moodNome(c.cls.m)].filter(Boolean).join(' · ');
+  const disegnaRis = () => {
+    const trovate = scelte.filter((c) => c.sp);
+    ris.hidden = false;
+    ris.innerHTML = `<div class="card-head"><h3>Trovate <span class="count">${trovate.length}</span></h3></div>
+      <p class="muted small-text">👍 / 👎 insegnano cosa ti piace (l'artista e il genere contano per le prossime volte) · ＋ aggiunge ${plDest ? `a “${esc(plDest.name)}”` : 'a una playlist'}</p>
+      <ul class="list sc">${scelte.map((c, i) => `<li class="tap ${c.sp === null ? 'sc-no' : ''}" data-i="${i}">
+        <img class="cover" src="${esc(c.sp?.image || c.cover || '')}" alt="" loading="lazy">
+        <div class="txt"><span class="name">${esc(c.t)}</span><span class="muted small-text">${esc(c.a)}${c.noto ? ' · lo conosci' : ''}${tag(c) ? ' · ' + esc(tag(c)) : ''}${c.sp === undefined ? ' · cerco su Spotify…' : c.sp === null ? ' · non è su Spotify' : ''}</span></div>
+        ${c.sp ? `<div class="sc-voti"><button class="small ${c.v > 0 ? 'on' : ''}" data-v="1" aria-label="Mi piace">👍</button><button class="small" data-v="-1" aria-label="Non mi piace">👎</button><button class="small" data-add aria-label="Aggiungi alla playlist">＋</button></div>` : ''}</li>`).join('')}</ul>`;
+    barra.hidden = !trovate.length;
+    barra.innerHTML = trovate.length ? `<button class="primary" data-sc-play>▶ Ascolta ${trovate.length} nuove${o.mix ? ' + tue' : ''}</button>` : '';
+  };
+  const suona = (da = 0) => {
+    const nuove = scelte.filter((c) => c.sp).map((c) => c.sp.uri);
+    const lista = scopri.mescola([...nuove.slice(da), ...nuove.slice(0, da)], pool.map((t) => t.uri), Number(o.mix));
+    play((id) => api.playUris(lista.slice(0, MAX_MIX), id), `${nuove.length} brani nuovi`);
+  };
+  const filtra = async () => {
+    scelte = scopri.scegli(candidati || [], prof, o).map((c) => ({ ...c, v: scopri.votoDi(c.k) }));
+    disegnaRis();
+    const mio = ++cercaId;
+    let i = 0;
+    const lavora = async () => { while (i < scelte.length && mio === cercaId && stillHere()) { const c = scelte[i++]; if (c.sp !== undefined) continue; try { c.sp = await scopri.suSpotify(c); } catch { c.sp = undefined; return; } disegnaRis(); } };
+    await Promise.all([lavora(), lavora(), lavora()]);
+  };
+  const cerca = async () => {
+    ris.hidden = false; barra.hidden = true; candidati = null;
+    ris.innerHTML = '<p class="muted" id="sc-stato">Chiedo al PC…</p>';
+    try {
+      const { id } = await dj.scopriAvvia({ artisti: prof.artisti, novita: o.novita, quanti: o.quanti });
+      for (let k = 0; k < 120 && stillHere(); k++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const st = await dj.scopriStato(id).catch(() => null);
+        if (!st) continue;
+        const el = document.getElementById('sc-stato'); if (el) el.textContent = `Il PC sta lavorando: ${st.stato}…`;
+        if (st.stato === 'errore') throw new Error(st.messaggio || 'errore sul PC');
+        if (st.stato === 'pronto') { candidati = st.candidati; break; }
+      }
+      if (!candidati) throw new Error('il PC ci mette troppo, riprova');
+    } catch (e) { if (stillHere()) ris.innerHTML = `<p class="error">Non riesco: ${esc(e.message)}. Il PC è acceso?</p>`; return; }
+    if (!stillHere()) return;
+    disegnaTesta();
+    if (!candidati.length) { ris.innerHTML = '<p>Nessuna canzone nuova trovata: prova con “Misto” o “Anche dei miei artisti”.</p>'; return; }
+    filtra();
+  };
+  testa.onclick = (ev) => {
+    const b = ev.target.closest('[data-o],[data-t],#sc-cerca'); if (!b) return;
+    if (b.id === 'sc-cerca') { cerca(); return; }
+    if (b.dataset.o) o[b.dataset.o] = b.dataset.o === 'novita' ? b.dataset.v : Number(b.dataset.v);
+    if (b.dataset.t) o[b.dataset.t] = !o[b.dataset.t];
+    scopri.salvaOpzioni(o); disegnaTesta();
+    if (candidati && b.dataset.o !== 'novita') filtra();          // genere/lingua/mood/quante: si rifiltra subito, senza richiedere al PC
+  };
+  ris.onclick = async (ev) => {
+    const li = ev.target.closest('li[data-i]'); if (!li) return;
+    const c = scelte[Number(li.dataset.i)];
+    const v = ev.target.closest('[data-v]');
+    if (v) {
+      c.v = scopri.vota(c, Number(v.dataset.v));
+      if (c.v < 0) { scelte = scelte.filter((x) => x !== c); toast('👎 Non la riproporrò'); } else if (c.v > 0) toast('👍 Ne terrò conto');
+      disegnaRis(); return;
+    }
+    if (ev.target.closest('[data-add]')) {
+      const aggiungi = async (p) => { try { await api.aggiungiBrani(p.id, [c.sp.uri]); toast(`＋ Aggiunta a “${p.name}”`); } catch (e) { toast(`Non riesco: ${e.message}`); } };
+      if (plDest) { aggiungi(plDest); return; }
+      const mie = state.playlists.filter(isMine);
+      const s = sheet(`<h3>Aggiungi “${esc(c.t)}” a…</h3><div class="chips">${mie.map((p, i) => `<button class="chip" data-p="${i}">${esc(p.name)}</button>`).join('')}</div>`);
+      s.el.addEventListener('click', (e2) => { const b = e2.target.closest('[data-p]'); if (b) { s.close(); aggiungi(mie[Number(b.dataset.p)]); } });
+      return;
+    }
+    if (c.sp) suona(scelte.filter((x) => x.sp).indexOf(c));
+  };
+  barra.onclick = (ev) => { if (ev.target.closest('[data-sc-play]')) suona(0); };
+}
+
 function route() {
   const h = location.hash;
   app.classList.remove('enter');
@@ -2057,6 +2194,7 @@ function route() {
   else if (h === '#/catalogo') showCatalog();
   else if (h === '#/remix') showRemix();
   else if (h === '#/spesa') showSpesa();
+  else if ((m = h.match(/^#\/scopri\/(.+)$/))) showScopri(decodeURIComponent(m[1]));
   else if ((m = h.match(/^#\/ordina(?:\/(.*))?$/))) showOrdina(m[1] ? m[1].split('/').map(decodeURIComponent) : []);
   else if ((m = h.match(/^#\/studio\/([\w]+)$/))) showStudio(m[1]);
   else showHome();

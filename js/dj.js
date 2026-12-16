@@ -186,3 +186,7 @@ export async function ordinaInvia(pool) {
   return r;
 }
 export const ordinaStato = () => pc('/api/ordina', { timeout: 20000 });
+
+// ---------- Scopri musica nuova ----------
+export const scopriAvvia = (seme) => pc('/api/scopri', { method: 'POST', body: seme, timeout: 15000 });
+export const scopriStato = (id) => pc(`/api/scopri/${encodeURIComponent(id)}`, { timeout: 15000 });

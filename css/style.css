@@ -806,3 +806,9 @@ li.scorre.esce { transition: opacity .2s; opacity: 0; }
 @media (prefers-color-scheme: dark) { .ord-sel:not(.on):not(.sopra) { background: hsl(var(--h) 25% 22%); } }
 body:has(#ord-barra:not([hidden])) #ord-corpo { padding-bottom: 96px; }
 .bottom-bar[hidden] { display: none; }
+/* Scopri */
+.sc-voti { display: flex; gap: 4px; flex-shrink: 0; }
+.sc-voti .small { padding: 8px 9px; min-width: 38px; }
+.sc-voti .on { background: var(--accent-soft); }
+.sc .sc-no { opacity: .5; }
+body:has(#sc-barra:not([hidden])) #sc-ris { margin-bottom: 96px; }

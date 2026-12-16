@@ -3,7 +3,7 @@
 // - Lingua e mood: il PC ascolta l'anteprima di 30 s di ogni brano (lingua con Whisper; energia, ritmo,
 //   tonalità…), qui si confrontano i brani tra loro. Senza anteprima si usa quello che vale per l'artista.
 // - Puoi correggere a mano lingua e mood di un brano (e il genere di un artista): vince sempre la tua scelta.
-import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=46';
+import { FAMILIES, familiesOf, familyName, isItalian } from './tags.js?v=47';
 
 const K = 'sp_ordina', KM = 'sp_ordina_mio';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -162,3 +162,23 @@ export const quanti = (nodo) => {
   return { brani, playlist };
 };
 export const tuttiIBrani = (nodo) => (Array.isArray(nodo) ? nodo : nodo.moods ? nodo.brani : [...nodo.values()].flatMap(tuttiIBrani));
+
+// ---------- per "Scopri": genere, lingua e mood di un brano qualsiasi (dati del PC) ----------
+let statLib = null;
+const statLibreria = () => (statLib ??= statistiche(Object.keys(dati().d).filter((u) => u.startsWith('spotify:')).map(numeriDi).filter(Boolean)));
+export function classifica(x) {
+  const n = x.forte != null ? x : null;
+  let l = null;
+  if (n && (x.lingua === '' || (x.voce ?? 1) < 0.12)) l = 'strum';
+  else if (n && x.lp >= 0.7) l = x.lingua;
+  else l = x.cle || x.cl || (n && x.lp >= 0.5 ? x.lingua : null);
+  return { g: x.cg || daITunes(x.g) || null, l, m: n ? moodDaNumeri(x, statLibreria()) : null };
+}
+// cosa c'è in un gruppo di brani: generi, lingue e mood che contano (almeno il 10%, o i primi)
+export function profilo(pool) {
+  const { info } = albero(pool);
+  const conta = (campo) => { const c = new Map(); for (const t of pool) { const v = info.get(t.uri)?.[campo]; if (v && v !== '?' && v !== SENZA_GENERE) c.set(v, (c.get(v) || 0) + 1); } const tot = [...c.values()].reduce((s, x) => s + x, 0) || 1; const ord = [...c].sort((a, b) => b[1] - a[1]); return new Set(ord.filter(([, n], i) => i < 2 || n / tot >= 0.1).map(([k]) => k)); };
+  const art = new Map();
+  for (const t of pool) { const a = info.get(t.uri)?.a || t.artists[0]; if (a) art.set(a.name, (art.get(a.name) || 0) + 1); }
+  return { generi: conta('g'), lingue: conta('l'), moods: conta('m'), artisti: [...art].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n, peso]) => ({ n, peso })) };
+}

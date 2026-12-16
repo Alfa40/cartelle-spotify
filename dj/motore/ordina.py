@@ -65,11 +65,15 @@ def aggiungi(brani: list[dict]) -> int:
     return nuovi
 
 
-def stato() -> dict:
-    """Per il telefono: i numeri di ogni brano già ascoltato e a che punto è il resto."""
+def stato(chiavi: list | None = None) -> dict:
+    """Per il telefono: i numeri di ogni brano già ascoltato e a che punto è il resto.
+    Senza chiavi: i brani delle tue playlist (non le scoperte); con le chiavi: solo quei brani."""
     r, tr, ri, co = leggi(RICHIESTI), leggi(TROVATI), leggi(RISULTATI), leggi(CONTROLLO)
     out, attesa, senza = {}, 0, 0
-    for u in r:
+    tuoi = [u for u in r if u.startswith("spotify:")]
+    for u in (chiavi if chiavi is not None else tuoi):
+        if u not in r:
+            continue
         x = dict(ri.get(u) or {})
         c = co.get((r[u].get("a") or "").lower())
         if c:                                      # controllo di Claude: artista e, se serve, il singolo brano
@@ -87,8 +91,8 @@ def stato() -> dict:
             attesa += 1
             if x.get("g") or x.get("cg"):
                 out[u] = x                          # il genere si sa già, lingua e mood ancora no
-    artisti = {(b.get("a") or "").lower() for b in r.values()}
-    return {"brani": out, "attesa": attesa, "senza_anteprima": senza, "totale": len(r),
+    artisti = {(r[u].get("a") or "").lower() for u in tuoi}
+    return {"brani": out, "attesa": attesa, "senza_anteprima": senza, "totale": len(tuoi) if chiavi is None else len(chiavi),
             "controllati": len(artisti & set(co)), "artisti": len(artisti)}
 
 

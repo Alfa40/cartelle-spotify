@@ -1,5 +1,5 @@
 // Chiamate alla Web API di Spotify, con rinnovo automatico dell'accesso e attesa sui limiti.
-import { getAccessToken, refresh } from './auth.js?v=46';
+import { getAccessToken, refresh } from './auth.js?v=47';
 
 const BASE = 'https://api.spotify.com/v1';
 
@@ -179,4 +179,12 @@ export async function sostituisciBrani(id, uris) {
   };
   await manda('PUT', uris.slice(0, 100));
   for (let i = 100; i < uris.length; i += 100) await manda('POST', uris.slice(i, i + 100));
+}
+
+// Aggiunge brani in fondo a una playlist.
+export async function aggiungiBrani(id, uris) {
+  try { await spotify(`/playlists/${id}/items`, { method: 'POST', body: { uris } }); } catch (e) {
+    if (![403, 404, 405].includes(e.status)) throw e;
+    await spotify(`/playlists/${id}/tracks`, { method: 'POST', body: { uris } });
+  }
 }

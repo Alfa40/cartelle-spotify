@@ -538,6 +538,11 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/ordina":
             from motore import ordina
             return self._json(ordina.stato())
+        m = re.match(r"^/api/scopri/(\w+)$", p)
+        if m:
+            from motore import scopri
+            x = scopri.risultato(m.group(1))
+            return self._json(x) if x else self._json({"errore": "non trovato"}, 404)
         if p == "/api/richieste":
             return self._json(leggi()[-100:])
         m = re.match(r"^/api/audio/([\w\-]+\.m4a)$", p)
@@ -658,6 +663,9 @@ class Gestore(BaseHTTPRequestHandler):
             from motore import claude_dj
             nuovo, spieg = claude_dj.interpreta_progetto(str(corpo.get("nota", "")), corpo.get("progetto") or {})
             return self._json({"progetto": nuovo, "spiegazione": spieg})
+        if p == "/api/scopri":
+            from motore import scopri
+            return self._json({"id": scopri.avvia(corpo, log=log)})
         if p == "/api/ordina":
             from motore import ordina
             nuovi = ordina.aggiungi(list(corpo.get("brani") or []))
