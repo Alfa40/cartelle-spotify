@@ -17,3 +17,11 @@ Valgono in ogni progetto e si aggiungono alle regole di questo file; se sono in 
 ## Strumenti del progetto
 
 L’elenco degli strumenti usati da questo progetto (AI locali, programmi, librerie e repository, server e servizi) è in `STRUMENTI.md`. Lo tiene aggiornato il pannello SANDY ogni notte. Leggilo prima di aggiungere uno strumento nuovo.
+
+## Decisioni
+
+- 18/12/2026: niente equalizzatore sulle canzoni di Spotify/Deezer (escono protette, la web app non può toccarle).
+  Al suo posto "Suono del PC" (DJ AI → Altro): equalizzatore della cassa del PC, comandato dal telefono.
+  Motore: Equalizer APO installato sul PC; la web app scrive solo `dati/equalizzatore_apo.txt` (collegato con
+  una riga `Include:` in config.txt). Non registra e non salva suoni; al riavvio del PC riparte com'era.
+  Regolazioni pronte: Bassi al massimo, Voci meno acute, Voci più chiare, Notte, più 10 bande sotto "Avanzate".

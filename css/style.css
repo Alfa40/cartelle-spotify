@@ -812,3 +812,13 @@ body:has(#ord-barra:not([hidden])) #ord-corpo { padding-bottom: 96px; }
 .sc-voti .on { background: var(--accent-soft); }
 .sc .sc-no { opacity: .5; }
 body:has(#sc-barra:not([hidden])) #sc-ris { margin-bottom: 96px; }
+
+/* Suono del PC (equalizzatore) */
+.eq-bande { display: grid; gap: 0; margin: 4px 0 8px; }
+.eq-banda { display: grid; grid-template-columns: 3.2em 1fr 3em; align-items: center; gap: 10px; min-height: 48px; margin: 0; font-size: 1rem; }
+.eq-interr { min-height: 48px; padding: 8px 18px; font-weight: 900; background: var(--surface-2); color: var(--text, inherit); box-shadow: var(--press); flex-shrink: 0; }
+.eq-interr.on { background: var(--accent); color: var(--accent-ink); box-shadow: 0 3px 0 var(--accent-deep); }
+.eq-interr:active { transform: translateY(2px) scale(.97); }
+.eq-banda span { color: var(--muted, #776); font-variant-numeric: tabular-nums; }
+.eq-banda b { text-align: right; font-variant-numeric: tabular-nums; }
+.eq-banda input[type=range] { width: 100%; height: 40px; accent-color: var(--accent, #14b5a5); touch-action: none; }

@@ -189,5 +189,7 @@ export const ordinaStato = () => pc('/api/ordina', { timeout: 20000 });
 
 // ---------- Scopri musica nuova ----------
 export const scopriAvvia = (seme) => pc('/api/scopri', { method: 'POST', body: seme, timeout: 15000 });
+export const eqStato = () => pc('/api/eq', { timeout: 15000 });
+export const eqImposta = (corpo) => pc('/api/eq', { method: 'POST', body: corpo, timeout: 15000 });
 export const scopriElenco = () => pc('/api/scopri', { timeout: 15000 });
 export const scopriStato = (id) => pc(`/api/scopri/${encodeURIComponent(id)}`, { timeout: 15000 });

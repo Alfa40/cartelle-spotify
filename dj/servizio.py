@@ -538,6 +538,9 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/ordina":
             from motore import ordina
             return self._json(ordina.stato())
+        if p == "/api/eq":
+            from motore import equalizzatore
+            return self._json(equalizzatore.stato())
         if p == "/api/scopri":
             from motore import scopri
             return self._json(scopri.elenco())
@@ -666,6 +669,9 @@ class Gestore(BaseHTTPRequestHandler):
             from motore import claude_dj
             nuovo, spieg = claude_dj.interpreta_progetto(str(corpo.get("nota", "")), corpo.get("progetto") or {})
             return self._json({"progetto": nuovo, "spiegazione": spieg})
+        if p == "/api/eq":
+            from motore import equalizzatore
+            return self._json(equalizzatore.imposta(corpo))
         if p == "/api/scopri":
             from motore import scopri
             return self._json({"id": scopri.avvia(corpo, log=log)})

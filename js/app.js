@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=49';
-import * as api from './api.js?v=49';
-import * as folders from './folders.js?v=49';
-import * as lib from './library.js?v=49';
-import * as crit from './criteria.js?v=49';
-import * as catalog from './catalog.js?v=49';
-import * as tags from './tags.js?v=49';
-import { ICONS } from './icons.js?v=49';
-import * as dj from './dj.js?v=49';
-import * as spesa from './spesa.js?v=49';
-import * as studio from './studio.js?v=49';
-import { elencoBrani } from './brani.js?v=49';
-import * as ordina from './ordina.js?v=49';
-import * as scopri from './scopri.js?v=49';
+import * as auth from './auth.js?v=50';
+import * as api from './api.js?v=50';
+import * as folders from './folders.js?v=50';
+import * as lib from './library.js?v=50';
+import * as crit from './criteria.js?v=50';
+import * as catalog from './catalog.js?v=50';
+import * as tags from './tags.js?v=50';
+import { ICONS } from './icons.js?v=50';
+import * as dj from './dj.js?v=50';
+import * as spesa from './spesa.js?v=50';
+import * as studio from './studio.js?v=50';
+import { elencoBrani } from './brani.js?v=50';
+import * as ordina from './ordina.js?v=50';
+import * as scopri from './scopri.js?v=50';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1144,6 +1144,7 @@ async function showRemix() {
     <section class="card">
       <h3>Altro</h3>
       <div class="row">
+        <button class="small" onclick="location.hash='#/eq'">🎚️ Suono del PC</button>
         <button class="small" onclick="location.hash='#/spesa'">🛒 Lista della spesa</button>
         <button class="small" onclick="location.hash='#/catalogo'">🔎 Cosa è in vendita</button>
         <button class="small" id="dj-forget">Scollega</button>
@@ -2206,6 +2207,55 @@ async function showScopri(fonte) {
   barra.onclick = (ev) => { if (ev.target.closest('[data-sc-play]')) suona(0); };
 }
 
+// ---------- Suono del PC (equalizzatore) ----------
+// Cambia il suono che esce dalla cassa del PC, mentre esce (motore: Equalizer APO sul PC). Non salva suoni.
+async function showEq() {
+  btnLogout.hidden = false;
+  const here = location.hash;
+  app.innerHTML = `<button class="link back" onclick="history.length > 1 ? history.back() : (location.hash='#/remix')">← Indietro</button>
+    <section class="card" id="eq"><p class="muted">Chiedo al PC…</p></section>`;
+  const box = document.getElementById('eq');
+  if (!dj.configured()) { box.innerHTML = '<p>Serve il PC del DJ AI: collegalo nella pagina DJ AI.</p>'; return; }
+  let s;
+  try { s = await dj.eqStato(); } catch (e) { box.innerHTML = `<p class="error">Il PC non risponde: ${esc(e.message)}</p>`; return; }
+  if (location.hash !== here) return;
+  let avanzate = sessionStorage.getItem('sp_eq_avanzate') === '1', timer = null;
+  const fr = (f) => (f >= 1000 ? `${f / 1000}K` : String(f));
+  const segno = (g) => (g > 0 ? '+' : '') + g;
+  const disegna = () => {
+    if (s.collegato === 'manca') { box.innerHTML = '<h2>🎚️ Suono del PC</h2><p>Sul PC manca ancora il motore (Equalizer APO).</p>'; return; }
+    if (s.collegato === 'permesso') { box.innerHTML = '<h2>🎚️ Suono del PC</h2><p>Sul PC serve ancora un permesso di Windows.</p>'; return; }
+    box.innerHTML = `<div class="card-head"><h2>🎚️ Suono del PC</h2>
+        <button class="eq-interr ${s.acceso ? 'on' : ''}" data-eq-acceso>${s.acceso ? '● Acceso' : '○ Spento'}</button></div>
+      <div class="chips">${s.pronte.map((p) => `<button class="chip ${s.acceso && s.preset === p.id ? 'on' : ''}" data-eq-p="${p.id}">${esc(p.nome)}</button>`).join('')}
+        ${s.acceso && !s.preset ? '<button class="chip on">Su misura</button>' : ''}</div>
+      <button class="link" data-eq-av>${avanzate ? '▾' : '▸'} Avanzate</button>
+      ${avanzate ? `<div class="eq-bande">${s.frequenze.map((f, i) => `<label class="eq-banda"><span>${fr(f)}</span>
+        <input type="range" min="${s.min}" max="${s.max}" step="0.5" value="${s.bande[i]}" data-eq-b="${i}">
+        <b>${segno(s.bande[i])}</b></label>`).join('')}</div>
+        <button class="small ghost" data-eq-zero>Tutto a zero</button>` : ''}`;
+  };
+  const manda = async (corpo, ridisegna = true) => {        // mentre trascini una banda non si ridisegna (il dito non perde il cursore)
+    try { const n = await dj.eqImposta(corpo); if (ridisegna) s = n; } catch (e) { toast(`Non riesco: ${e.message}`); }
+    if (ridisegna && location.hash === here) disegna();
+  };
+  disegna();
+  box.onclick = (ev) => {
+    const b = ev.target.closest('[data-eq-acceso],[data-eq-p],[data-eq-av],[data-eq-zero]'); if (!b) return;
+    if (b.dataset.eqP) { s.preset = b.dataset.eqP; s.acceso = true; disegna(); manda({ preset: b.dataset.eqP }); }
+    else if ('eqAcceso' in b.dataset) { s.acceso = !s.acceso; disegna(); manda({ acceso: s.acceso }); }
+    else if ('eqAv' in b.dataset) { avanzate = !avanzate; sessionStorage.setItem('sp_eq_avanzate', avanzate ? '1' : '0'); disegna(); }
+    else if ('eqZero' in b.dataset) { s.bande = s.bande.map(() => 0); disegna(); manda({ bande: s.bande }); }
+  };
+  box.oninput = (ev) => {
+    const r = ev.target.closest('[data-eq-b]'); if (!r) return;
+    s.bande[Number(r.dataset.eqB)] = Number(r.value); s.preset = ''; s.acceso = true;
+    r.nextElementSibling.textContent = segno(Number(r.value));
+    clearTimeout(timer); timer = setTimeout(() => manda({ bande: s.bande }, false), 250);   // il suono cambia mentre trascini
+  };
+  box.onchange = (ev) => { if (ev.target.closest('[data-eq-b]')) disegna(); };
+}
+
 function route() {
   const h = location.hash;
   app.classList.remove('enter');
@@ -2218,6 +2268,7 @@ function route() {
   else if ((m = h.match(/^#\/casuale(?:\/(\w+))?$/))) showCriteria(m[1]);
   else if (h === '#/catalogo') showCatalog();
   else if (h === '#/remix') showRemix();
+  else if (h === '#/eq') showEq();
   else if (h === '#/spesa') showSpesa();
   else if ((m = h.match(/^#\/scopri\/(.+)$/))) showScopri(decodeURIComponent(m[1]));
   else if ((m = h.match(/^#\/ordina(?:\/(.*))?$/))) showOrdina(m[1] ? m[1].split('/').map(decodeURIComponent) : []);
