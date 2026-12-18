@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=51';
-import * as api from './api.js?v=51';
-import * as folders from './folders.js?v=51';
-import * as lib from './library.js?v=51';
-import * as crit from './criteria.js?v=51';
-import * as catalog from './catalog.js?v=51';
-import * as tags from './tags.js?v=51';
-import { ICONS } from './icons.js?v=51';
-import * as dj from './dj.js?v=51';
-import * as spesa from './spesa.js?v=51';
-import * as studio from './studio.js?v=51';
-import { elencoBrani } from './brani.js?v=51';
-import * as ordina from './ordina.js?v=51';
-import * as scopri from './scopri.js?v=51';
+import * as auth from './auth.js?v=52';
+import * as api from './api.js?v=52';
+import * as folders from './folders.js?v=52';
+import * as lib from './library.js?v=52';
+import * as crit from './criteria.js?v=52';
+import * as catalog from './catalog.js?v=52';
+import * as tags from './tags.js?v=52';
+import { ICONS } from './icons.js?v=52';
+import * as dj from './dj.js?v=52';
+import * as spesa from './spesa.js?v=52';
+import * as studio from './studio.js?v=52';
+import { elencoBrani } from './brani.js?v=52';
+import * as ordina from './ordina.js?v=52';
+import * as scopri from './scopri.js?v=52';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -318,6 +318,7 @@ function showHome() {
       <button id="btn-catalog" class="tile t4"><span class="ico">${ICONS.deck}</span><b>DJ AI</b><small>${catalogRun ? 'ricerca in corso…' : 'remix e mashup'}</small></button>
       <button id="btn-scopri" class="tile t3 tile-largo"><span class="ico">${ICONS.dice}</span><b>Scopri musica nuova</b><small>simile alle tue playlist</small></button>
       <button id="btn-ordina" class="tile t5 tile-largo"><span class="ico">${ICONS.folder}</span><b>Ordina la mia musica</b><small>genere · lingua · artista · mood</small></button>
+      <button id="btn-dalpc" class="tile t2 tile-largo"><span class="ico">${DP_ICO.pc}</span><b>Dal PC</b><small>brani nuovi e mix di ogni giorno</small></button>
     </div>
 
     <section class="card">
@@ -365,6 +366,7 @@ function showHome() {
   document.getElementById('btn-rate').onclick = () => rateNowPlaying();
   document.getElementById('btn-catalog').onclick = () => { location.hash = '#/remix'; };
   document.getElementById('btn-ordina').onclick = () => { location.hash = '#/ordina'; };
+  document.getElementById('btn-dalpc').onclick = () => { location.hash = '#/dalpc'; };
   document.getElementById('btn-scopri').onclick = () => {
     const mie = state.playlists.filter(isMine), cart = folders.list();
     const s = sheet(`<h3>🔭 Scopri musica nuova simile a…</h3>
@@ -2332,6 +2334,225 @@ async function showEq() {
   box.onchange = (ev) => { if (ev.target.closest('[data-eq-c]')) { if (fase === 'fatto') fase = ''; disegna(); } };
 }
 
+// ---------- Dal PC: il PC lavora da solo con Spotify (brani nuovi, mix di ogni giorno, Chiedi) ----------
+const dpI = (d, w = 22) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const DP_ICO = {
+  pc: dpI('<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/>', 26),
+  chiedi: dpI('<path d="M4 5h16v11H9l-5 4z"/><path d="M9 10.5h.01M12 10.5h.01M15 10.5h.01"/>', 24),
+  nota: dpI('<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>'),
+  x: dpI('<path d="M6 6l12 12M18 6L6 18"/>'),
+  freccia: dpI('<path d="M5 12h14M13 6l6 6-6 6"/>', 14),
+  ok: dpI('<path d="M5 13l4 4L19 7"/>', 34),
+};
+// chiavi del telefono che servono al PC (le stesse elencate in dj/motore/dalpc.py)
+const DP_CHIAVI = ['sp_moods', 'sp_ordina_mio', 'sp_folders', 'sp_ordina_fatte', 'sp_ratings', 'sp_artist_families', 'sp_mood_tags', 'sp_client_id', 'sp_ordina'];
+const DP_TESTI = {
+  lavori: { giro: 'Faccio il giro', ascolti: 'Segno gli ascolti', applica: 'Metto i brani', annulla: 'Torno indietro', anteprima: 'Preparo il mix', ricerca: 'Cerco brani nuovi', accesso: 'Mi collego a Spotify' },
+  aiuto: ['Il PC lavora da solo alle 5 di mattina.', 'Trova i brani nuovi e ti dice dove metterli. Tu tocchi Applica.',
+    'La scritta verde è la playlist. Toccala per cambiarla.', 'La X toglie il brano solo da quella playlist. Per le altre può ancora tornare.',
+    'I mix accesi si rifanno da soli ogni giorno.', 'Il fumetto in alto serve a chiedere. Scrivi un mix o una ricerca, con parole tue.',
+    'Le tue playlist fatte a mano non le tocca mai.'],
+};
+const dpQuando = (t) => {
+  if (!t) return '';
+  const d = new Date(t), oggi = new Date(), ieri = new Date(Date.now() - 86_400_000);
+  const ora = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === oggi.toDateString() ? `Oggi ${ora}` : d.toDateString() === ieri.toDateString() ? `Ieri ${ora}` : `${d.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })} ${ora}`;
+};
+let dpScheda = 'proposte';
+
+async function showDalPC() {
+  btnLogout.hidden = false;
+  const here = location.hash;
+  app.innerHTML = `<div class="dp-top"><button class="dp-tondo" data-dp-su aria-label="Indietro">${dpI('<path d="M15 5l-7 7 7 7"/>')}</button><h1>Dal PC</h1>
+      <button class="dp-tondo dp-chiedi" data-dp-chiedi aria-label="Chiedi al PC" hidden>${DP_ICO.chiedi}</button><button class="dp-tondo" data-dp-aiuto aria-label="Come funziona">?</button></div>
+    <div id="dp"><p class="muted center">Chiedo al PC…</p></div>`;
+  app.querySelector('[data-dp-su]').onclick = () => { location.hash = ''; };
+  app.querySelector('[data-dp-aiuto]').onclick = () => sheet(`<h3>Come funziona</h3>${DP_TESTI.aiuto.map((t) => `<p>${esc(t)}</p>`).join('')}<div class="row"><button class="primary" onclick="this.closest('.sheet-wrap').click()">Ok</button></div>`);
+  const box = document.getElementById('dp');
+  if (!dj.configured()) { box.innerHTML = '<section class="card"><p>Serve il PC del DJ AI: collegalo nella pagina DJ AI.</p></section>'; return; }
+  const qui = () => location.hash === here;
+  let s;
+  // i mix creati con «Chiedi» entrano nei tuoi mix del telefono (stesso id)
+  const prendiMixNuovi = () => {
+    const mie = crit.moods(), nuovi = (s.mix_nuovi || []).filter((m) => !mie.some((x) => x.id === m.id));
+    if (nuovi.length) localStorage.setItem('sp_moods', JSON.stringify([...mie, ...nuovi]));
+    return nuovi.length;
+  };
+  const manda = () => dj.dalpcTelefono(Object.fromEntries(DP_CHIAVI.map((k) => [k, localStorage.getItem(k)]).filter(([, v]) => v != null)));
+  try { s = await manda(); if (prendiMixNuovi()) s = await manda(); } catch (e) { if (qui()) box.innerHTML = `<section class="card"><p class="error">Il PC non risponde: ${esc(e.message)}</p></section>`; return; }
+  if (!qui()) return;
+  let giro = 0;
+  const segui = () => {   // finché il PC lavora, ogni 3 secondi si guarda a che punto è
+    clearTimeout(giro);
+    if (!s.fila?.length) return;
+    giro = setTimeout(async () => {
+      if (!qui()) return;
+      if (document.hidden) return segui();
+      try { const prima = s.fila.length; s = await dj.dalpcStato(); if (prendiMixNuovi()) s = await manda(); if (!qui()) return; disegna(); if (prima && !s.fila.length) finito(); } catch { /* riprova */ }
+      segui();
+    }, 3000);
+  };
+  const finito = () => {
+    const u = s.ultimo || {};
+    if (u.ok === false) toast(u.codice === 'accesso' ? 'Il PC non è collegato a Spotify' : 'Errore: ' + (u.errore || ''));
+    else if (u.lavoro === 'applica') toast(`${u.messi || 0} brani messi`);
+    else if (u.lavoro === 'annulla') toast(u.niente ? 'Niente da annullare' : 'Tornato come prima');
+    else if (u.lavoro === 'ricerca') toast(u.trovati ? `${u.trovati} proposte nuove` : (u.motivo || 'Nessun brano nuovo'));
+    else if (u.lavoro === 'giro') toast(`${u.proposte || 0} proposte · ${u.mix || 0} mix`);
+    else if (u.lavoro === 'accesso') toast('PC collegato a Spotify');
+    if (u.lavoro === 'anteprima' && chiedi) chiedi.ridisegna();
+  };
+  const fai = async (corpo) => {
+    try { s = await dj.dalpcAzione(corpo); } catch (e) { toast('Il PC non risponde: ' + e.message); return null; }
+    if (qui()) { disegna(); segui(); }
+    return s;
+  };
+
+  const stato = () => {
+    if (s.fila?.length) {
+      const l = s.lavoro || {}, nome = DP_TESTI.lavori[s.fila[0].lavoro] || 'Lavoro';
+      const pc = l.di ? Math.round(100 * l.n / l.di) : 0;
+      return `<b>${esc(l.testo || nome)}</b><small>${l.di ? `${l.n} di ${l.di}` : 'un momento…'}</small><div class="dp-barra"><i style="width:${pc}%"></i></div>`;
+    }
+    const l = s.lavoro || {};
+    if (l.errore) return `<b>Errore</b><small>${esc(l.errore)}</small>`;
+    return `<b>${esc(dpQuando(s.quando) || 'Mai fatto')}</b><small>${s.ascolti} ascolti segnati</small>`;
+  };
+  const riga = (p, i) => `<div class="dp-riga" style="animation-delay:${i * 40}ms">
+      <div class="dp-cop" style="--h:${hue(p.a)}">${p.img ? `<img src="${esc(p.img)}" alt="" loading="lazy">` : DP_ICO.nota}</div>
+      <div class="dp-testo"><b>${esc(p.t)}</b><small>${esc(p.a)} · da ${esc(p.da)}</small>
+        <button class="dp-chip ${p.mia ? 'mia' : ''}" data-dp-cambia="${esc(p.uri)}">${DP_ICO.freccia}${esc(p.nome)}</button></div>
+      <button class="dp-x" data-dp-scarta="${esc(p.uri)}" aria-label="Scarta">${DP_ICO.x}</button></div>`;
+  const disegna = () => {
+    app.querySelector('[data-dp-chiedi]').hidden = !s.collegato;
+    if (!s.collegato) {
+      const lav = s.fila?.length;
+      box.innerHTML = `<section class="card dp-collega"><div class="dp-pc">${DP_ICO.pc}</div><h2>Collega il PC a Spotify</h2>
+        <p>Si fa una volta sola.</p>
+        <ol><li>Nella tua app Spotify (developer.spotify.com → Dashboard → la tua app → Edit) aggiungi l'indirizzo:<br><code>${esc(s.ritorno)}</code></li>
+          <li>Tocca Collega. Sul PC si apre Spotify: se chiede il permesso, va dato lì.</li></ol>
+        ${lav ? '<p class="muted">Aspetto Spotify sul PC…</p>' : '<button class="primary" data-dp-collega>Collega</button>'}
+        ${s.lavoro?.errore ? `<p class="error">${esc(s.lavoro.errore)}</p>` : ''}</section>`;
+      return;
+    }
+    const n = s.proposte.length;
+    let corpo;
+    if (dpScheda === 'proposte') corpo = n ? s.proposte.map(riga).join('') : `<div class="dp-vuoto">${DP_ICO.ok}<span>Tutto in ordine</span></div>`;
+    else if (dpScheda === 'mix') corpo = s.mix.length ? s.mix.map((m, i) => `<div class="dp-riga" style="animation-delay:${i * 40}ms">
+        <div class="dp-cop" style="--h:${hue(m.nome)}">${DP_ICO.nota}</div>
+        <div class="dp-testo"><b>${esc(m.nome)}</b><small>${m.acceso ? (m.quando ? `${esc(dpQuando(m.quando))} · ${m.brani} brani` : 'Da domani 5:00') : 'Spento'}</small></div>
+        <button class="dp-int" role="switch" aria-checked="${m.acceso}" aria-label="Ogni giorno: ${esc(m.nome)}" data-dp-mix="${esc(m.id)}"><i></i></button></div>`).join('')
+      : `<div class="dp-vuoto">${DP_ICO.nota}<span>Nessun mix: crealo con il fumetto</span></div>`;
+    else corpo = s.fatto.length ? s.fatto.map((f, i) => `<div class="dp-riga" style="animation-delay:${i * 40}ms">
+        <div class="dp-testo"><b>${esc(f.c)}</b><small>${esc(dpQuando(f.q))} · ${esc(f.annullato ? 'annullato' : f.s)}</small></div>
+        ${f.annulla && !s.fila?.length ? '<button class="dp-annulla" data-dp-annulla>Annulla</button>' : ''}</div>`).join('')
+      : `<div class="dp-vuoto">${DP_ICO.ok}<span>Ancora niente</span></div>`;
+    const lista = box.querySelector('.dp-lista'), su = lista?.scrollTop || 0;
+    box.innerHTML = `<div class="dp-stato"><div class="dp-pc">${DP_ICO.pc}</div><div class="dp-dove">${stato()}</div>
+        ${s.fila?.length ? '' : '<button class="dp-tasto chiaro" data-dp-adesso>Fai adesso</button>'}</div>
+      <div class="dp-seg" role="tablist">${[['proposte', 'Proposte'], ['mix', 'Mix'], ['fatto', 'Fatto']].map(([k, t]) => `<button role="tab" data-dp-s="${k}" aria-selected="${dpScheda === k}">${t}${k === 'proposte' && n ? ` <span class="dp-num">${n}</span>` : ''}</button>`).join('')}</div>
+      <div class="dp-lista">${corpo}</div>
+      ${dpScheda === 'proposte' && n && !s.fila?.length ? `<div class="dp-piede"><button class="dp-tasto" data-dp-applica>Applica ${n}</button></div>` : ''}`;
+    if (lista) box.querySelector('.dp-lista').scrollTop = su;
+  };
+
+  box.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.dpS) { dpScheda = b.dataset.dpS; disegna(); return; }
+    if (b.hasAttribute('data-dp-collega')) { fai({ op: 'accesso' }); return; }
+    if (b.hasAttribute('data-dp-adesso')) { fai({ op: 'adesso' }); return; }
+    if (b.hasAttribute('data-dp-applica')) { fai({ op: 'applica' }); return; }
+    if (b.hasAttribute('data-dp-annulla')) { fai({ op: 'annulla' }); return; }
+    if (b.dataset.dpScarta) {
+      const p = s.proposte.find((x) => x.uri === b.dataset.dpScarta);
+      b.closest('.dp-riga').classList.add('via');
+      setTimeout(async () => {
+        if (!(await fai({ op: 'scarta', uri: p.uri, id: p.id }))) return;
+        annullabile(`Mai più in ${p.nome}`, () => fai({ op: 'riprendi', uri: p.uri, id: p.id }));
+      }, 250);
+      return;
+    }
+    if (b.dataset.dpCambia) {
+      const p = s.proposte.find((x) => x.uri === b.dataset.dpCambia);
+      const scelte = [...s.playlist, { id: 'cuore', nome: 'Brani che ti piacciono' }];
+      const sh = sheet(`<h3>${esc(p.t)}</h3><div class="dp-scelte">${scelte.map((x) => `<button class="dp-scelta" data-id="${esc(x.id)}">${esc(x.nome)}${x.id === p.id ? '<small>adesso</small>' : ''}</button>`).join('')}</div>`);
+      sh.el.onclick = async (ev) => {
+        const c = ev.target.closest('[data-id]');
+        if (!c) return;
+        sh.close();
+        const x = scelte.find((y) => y.id === c.dataset.id);
+        if (await fai({ op: 'cambia', uri: p.uri, id: x.id, nome: x.nome })) toast('Scelta tua', 2000);
+      };
+      return;
+    }
+    if (b.dataset.dpMix) {
+      const m = s.mix.find((x) => x.id === b.dataset.dpMix);
+      if (await fai({ op: 'ogni_giorno', mix: m.id, acceso: !m.acceso })) toast(m.acceso ? 'Spento' : 'Ogni giorno', 2000);
+    }
+  };
+
+  // «Chiedi»: un mix o una ricerca scritti a parole (Claude sul PC legge solo la frase)
+  let chiedi = null;
+  app.querySelector('[data-dp-chiedi]').onclick = () => {
+    let fase = 'scrivi', testo = s.risposta?.testo || '';
+    const sh = sheet('<div id="dp-ch"></div>');
+    const el = sh.el.querySelector('#dp-ch');
+    const chiudi = () => { chiedi = null; sh.close(); };
+    sh.el.parentElement.addEventListener('click', (ev) => { if (ev.target === sh.el.parentElement) chiedi = null; });
+    const r = () => s.risposta || {};
+    const ridisegna = () => {
+      if (fase === 'pensa' && r().tipo === 'mix' && !r().attesa) fase = 'mix';
+      const x = r();
+      el.innerHTML = `<div class="dp-sh-testa"><h3>Chiedi al PC</h3><button class="dp-tondo" data-x aria-label="Chiudi">${DP_ICO.x}</button></div>
+        ${fase === 'scrivi' ? `<textarea class="dp-campo" maxlength="300" placeholder="Es. rap italiano veloce per correre">${esc(testo)}</textarea>
+          <div class="row"><button class="primary" data-invia>Chiedi</button></div>`
+        : fase === 'pensa' ? '<div class="dp-pensa"><i></i>Ci penso…</div>'
+        : fase === 'mix' ? `<div class="dp-risposta"><b>${esc(x.nome)}</b><small>Mix · ${x.n} brani</small><p>${esc(x.frase)}</p>
+            ${x.n ? `<ol>${(x.primi || []).map((t) => `<li>${esc(t.t)} · ${esc(t.a)}</li>`).join('')}</ol>` : '<p class="error">Nessun brano corrisponde.</p>'}</div>
+          <div class="row"><button class="ghost" data-cambia>Cambia</button>${x.n ? '<button class="primary" data-crea>Crea</button>' : ''}</div>`
+        : fase === 'ricerca' ? `<div class="dp-risposta"><b>${esc(x.nome)}</b><small>Ricerca · li metto nelle Proposte</small><p>${esc(x.frase)}</p></div>
+          <div class="row"><button class="ghost" data-cambia>Cambia</button><button class="primary" data-cerca>Cerca</button></div>`
+        : `<div class="dp-risposta"><p>${esc(x.niente || '')}</p></div><div class="row"><button class="ghost" data-cambia>Cambia</button></div>`}`;
+      el.querySelector('textarea')?.focus();
+    };
+    chiedi = { ridisegna };
+    el.onclick = async (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-x')) return chiudi();
+      if (b.hasAttribute('data-cambia')) { fase = 'scrivi'; return ridisegna(); }
+      if (b.hasAttribute('data-invia')) {
+        testo = el.querySelector('textarea').value.trim();
+        if (!testo) return el.querySelector('textarea').focus();
+        fase = 'pensa'; ridisegna();
+        const res = await fai({ op: 'chiedi', testo });
+        if (!res || !chiedi) return;
+        if (res.errore) { fase = 'scrivi'; ridisegna(); return toast(res.errore); }
+        if (res.niente) { s.risposta = { niente: res.niente }; fase = 'niente'; }
+        else if (res.risposta?.tipo === 'ricerca') fase = 'ricerca';
+        return ridisegna();
+      }
+      if (b.hasAttribute('data-crea')) {
+        const res = await fai({ op: 'crea' });
+        if (!res?.creato) return toast(res?.errore || 'Non riuscito');
+        prendiMixNuovi(); manda().catch(() => {});
+        chiudi(); dpScheda = 'mix'; disegna(); toast('Mix creato', 2000);
+      }
+      if (b.hasAttribute('data-cerca')) {
+        const res = await fai({ op: 'cerca' });
+        if (!res || res.errore) return toast(res?.errore || 'Non riuscito');
+        chiudi(); dpScheda = 'proposte'; disegna(); toast('Cerco: ci vuole qualche minuto', 2500);
+      }
+    };
+    ridisegna();
+  };
+
+  disegna();
+  segui();
+}
+
 function route() {
   const h = location.hash;
   app.classList.remove('enter');
@@ -2345,6 +2566,7 @@ function route() {
   else if (h === '#/catalogo') showCatalog();
   else if (h === '#/remix') showRemix();
   else if (h === '#/eq') showEq();
+  else if (h === '#/dalpc') showDalPC();
   else if (h === '#/spesa') showSpesa();
   else if ((m = h.match(/^#\/scopri\/(.+)$/))) showScopri(decodeURIComponent(m[1]));
   else if ((m = h.match(/^#\/ordina(?:\/(.*))?$/))) showOrdina(m[1] ? m[1].split('/').map(decodeURIComponent) : []);

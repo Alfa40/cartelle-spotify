@@ -33,6 +33,34 @@ L’elenco degli strumenti usati da questo progetto (AI locali, programmi, libre
   Esempio approvato il 18/12/2026. Volume, stereo e "Ritocco fine" (correzioni strette che mette solo Claude)
   si vedono come etichette sotto i cursori, con "Togli"; non hanno comandi a mano. Codice: dj/motore/equalizzatore.py
   (regole in testa al file), schermata showEq in js/app.js, richiesta a Claude su /api/eq/chiedi.
+- 18/12/2026: spotipy 2.26.0 installata in dj/.venv (dal pannello SANDY). Serve a far lavorare il PC da solo con Spotify,
+  con la stessa app Spotify della web app (accesso PKCE, senza segreto; indirizzo di ritorno http://127.0.0.1:8000/callback).
+  Il file `.cache` con il token non va in git né in cartelle mostrate dal server. Scelte del proprietario per «Dal PC»:
+  1. Il PC fa tre cose: ordina i brani nuovi, rifà i «Mix del giorno», segna lo storico degli ascolti ogni ora.
+  2. Parte da solo alle 5 di mattina e con il tasto «Fai adesso» nella web app.
+  3. Brani nuovi: guarda i brani con il cuore e le playlist fatte a mano dal proprietario. Il PC propone soltanto:
+     su Spotify cambia qualcosa solo dopo «Applica». Le playlist fatte a mano non le modifica mai.
+  4. Mix del giorno: solo i mix con l'interruttore «Ogni giorno» acceso; quelle playlist le crea e le rifà il PC da solo.
+  5. Una pagina «Dal PC» nella web app mostra proposte, mix e registro, con «Annulla» sull'ultima modifica.
+  Regole di Spotify da rispettare: niente mix, analisi o copie dell'audio di Spotify; niente uso commerciale.
+  Stato: esempio con dati finti (artifact «Dal PC – esempio») in attesa di approvazione; versione vera non ancora costruita.
+  Risposte del 18/12/2026: la pagina si apre da un riquadro «Dal PC» nella schermata principale e lì stanno anche
+  gli interruttori «Ogni giorno»; il telefono manda al PC mix, correzioni di Ordina e cartelle, solo via Tailscale;
+  un brano scartato con la X non si propone più per quella playlist (genere o mix), per le altre sì.
+  Esempio approvato con un'aggiunta: un tasto «Chiedi» per scrivere a parole un mix nuovo o una ricerca di brani nuovi.
+  Tasto «Chiedi» approvato il 18/12/2026: la frase la capisce Claude sul PC e riceve solo la frase, mai brani o dati
+  di Spotify (Termini Spotify IV.4.1); i brani li sceglie il PC con un programma normale. Mix nuovo → scheda Mix con
+  «Ogni giorno» spento; ricerca → brani in Proposte.
+  Termini Spotify letti il 18/12/2026 (vietano: dati Spotify dentro un'AI, archivi permanenti, dal 7/1/2027 assistenti AI).
+  Scelte del proprietario, sapendo il rischio: 1) ascolti: il PC tiene solo l'ultima data di ascolto di ogni brano
+  (niente storico completo; si cancella per i brani non più nelle playlist); 2) il «Controllo Claude» di Ordina resta
+  com'è; 3) «Chiedi» lo capisce Claude, che riceve solo la frase; 4) il PC tiene una copia della libreria Spotify che
+  si aggiorna (non la rilegge e cancella ogni volta). Non riproporre queste domande senza un motivo nuovo.
+  Costruito il 18/12/2026. Come è fatto: dj/dalpc/dalpc.mjs (Node) fa il lavoro con Spotify riusando i file js/
+  del telefono (memoria finta in dj/dalpc/memoria.mjs); dj/motore/dalpc.py tiene la fila dei lavori (uno alla volta),
+  l'orologio (giro alle 5, ascolti ogni ora), le scelte veloci e «Chiedi»; pagina showDalPC in js/app.js (#/dalpc).
+  Dati in dati/dalpc. Indirizzo di ritorno del PC: http://127.0.0.1:8791/callback (non 8000: è già usata da un altro
+  programma). Le proposte vanno solo nelle playlist di «Ordina» già create; i brani di una ricerca vanno nel Cuore.
 - 18/12/2026: la cassa Realtek ignora Equalizer APO. Scelta del proprietario: cassa virtuale VB-Cable (gratis, offerta
   libera). Uscita predefinita di Windows = "CABLE Input" (lì lavora Equalizer APO), che con "Ascolta questo dispositivo"
   manda il suono agli Altoparlanti Realtek. Il file delle regole sta in C:\Program Files\EqualizerAPO\config\cartelle-spotify.txt

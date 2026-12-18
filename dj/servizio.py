@@ -544,6 +544,9 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/scopri":
             from motore import scopri
             return self._json(scopri.elenco())
+        if p == "/api/dalpc":
+            from motore import dalpc
+            return self._json(dalpc.stato())
         m = re.match(r"^/api/scopri/(\w+)$", p)
         if m:
             from motore import scopri
@@ -678,6 +681,12 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/scopri":
             from motore import scopri
             return self._json({"id": scopri.avvia(corpo, log=log)})
+        if p == "/api/dalpc/telefono":
+            from motore import dalpc
+            return self._json(dalpc.telefono(corpo))
+        if p == "/api/dalpc":
+            from motore import dalpc
+            return self._json(dalpc.azione(corpo))
         if p == "/api/ordina":
             from motore import ordina
             nuovi = ordina.aggiungi(list(corpo.get("brani") or []))
@@ -705,6 +714,8 @@ def main() -> None:
     threading.Thread(target=ordina_cerca, daemon=True).start()
     threading.Thread(target=ordina_ascolta, daemon=True).start()
     threading.Thread(target=ordina_controlla, daemon=True).start()
+    from motore import dalpc
+    dalpc.avvia(log)                     # «Dal PC»: giro delle 5, ascolti ogni ora, lavori chiesti dal telefono
     try:
         libreria.aggiorna_generi()
     except Exception as e:

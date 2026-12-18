@@ -8,3 +8,7 @@ __pycache__/
 strumenti/audio/vbcable-download/
 strumenti/audio/*.reg
 strumenti/audio/*.log
+
+# spotipy: file con il token di accesso a Spotify, mai su GitHub
+.cache
+.cache-*
