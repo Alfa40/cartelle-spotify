@@ -3,3 +3,8 @@ node_modules/
 dati/
 dj/.venv/
 __pycache__/
+
+# audio: programmi scaricati, copie del registro e registri delle prove
+strumenti/audio/vbcable-download/
+strumenti/audio/*.reg
+strumenti/audio/*.log

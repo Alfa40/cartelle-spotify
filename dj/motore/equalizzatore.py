@@ -1,8 +1,8 @@
 """Equalizzatore del PC: cambia il suono che esce dalla cassa del PC, mentre esce. Non registra e non salva suoni.
 
 Il "motore" è Equalizer APO (gratis, si installa una volta). Lui legge un file di regole e lo applica subito
-appena cambia. Qui si scrive quel file (dati/equalizzatore_apo.txt, collegato a config.txt di Equalizer APO
-con una riga "Include:") e si ricorda l'ultima regolazione (dati/equalizzatore.json): al riavvio del PC
+appena cambia. Qui si scrive quel file (cartelle-spotify.txt nella cartella config di Equalizer APO, collegato
+a config.txt con una riga "Include:"; deve stare lì perché l'audio di Windows non può leggere la cartella utente) e si ricorda l'ultima regolazione (dati/equalizzatore.json): al riavvio del PC
 il suono riparte com'era. "Spento" = file senza regole = suono normale.
 
 Una regolazione = 3 cursori (bassi, voci, acuti) + volume + stereo + "ritocchi" fini (li mette solo Claude).
@@ -18,7 +18,7 @@ from pathlib import Path
 from .percorsi import DATI
 
 STATO = DATI / "equalizzatore.json"
-REGOLE = DATI / "equalizzatore_apo.txt"
+VECCHIE_REGOLE = DATI / "equalizzatore_apo.txt"            # posto vecchio: l'audio di Windows non lo legge
 MIN_DB, MAX_DB = -12, 12
 VOL_MIN, VOL_MAX = -20, 6
 CURSORI = ("bassi", "voci", "acuti")
@@ -61,8 +61,13 @@ def _cartella_apo() -> Path | None:
     return p if (p / "config.txt").exists() else None
 
 
+# file delle regole: nella cartella di Equalizer APO (leggibile dal servizio audio di Windows)
+_APO = _cartella_apo()
+REGOLE = (_APO / "cartelle-spotify.txt") if _APO else VECCHIE_REGOLE
+
+
 def _riga_include() -> str:
-    return f"Include: {REGOLE}"
+    return "Include: cartelle-spotify.txt" if _APO else f"Include: {REGOLE}"
 
 
 def _num(x, lo, hi, d=0.0) -> float:
@@ -127,13 +132,15 @@ def collega() -> str:
         return "manca"
     cfg = cart / "config.txt"
     testo = cfg.read_text(encoding="utf-8", errors="replace")
-    if _riga_include() in testo:
+    vecchia = f"Include: {VECCHIE_REGOLE}"
+    if _riga_include() in testo and vecchia not in testo:
         return "ok"
     if not REGOLE.exists():
         _scrivi_regole(_leggi_stato())
+    righe = [r for r in testo.splitlines() if r.strip() not in (vecchia, _riga_include(), "# Web app Cartelle Spotify")]
+    righe += ["# Web app Cartelle Spotify", _riga_include()]
     try:
-        with cfg.open("a", encoding="utf-8") as f:
-            f.write(("" if testo.endswith("\n") or not testo else "\n") + "# Web app Cartelle Spotify\n" + _riga_include() + "\n")
+        cfg.write_text("\n".join(righe) + "\n", encoding="utf-8")
     except PermissionError:
         return "permesso"
     return "ok"

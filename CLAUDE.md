@@ -33,3 +33,8 @@ L’elenco degli strumenti usati da questo progetto (AI locali, programmi, libre
   Esempio approvato il 18/12/2026. Volume, stereo e "Ritocco fine" (correzioni strette che mette solo Claude)
   si vedono come etichette sotto i cursori, con "Togli"; non hanno comandi a mano. Codice: dj/motore/equalizzatore.py
   (regole in testa al file), schermata showEq in js/app.js, richiesta a Claude su /api/eq/chiedi.
+- 18/12/2026: la cassa Realtek ignora Equalizer APO. Scelta del proprietario: cassa virtuale VB-Cable (gratis, offerta
+  libera). Uscita predefinita di Windows = "CABLE Input" (lì lavora Equalizer APO), che con "Ascolta questo dispositivo"
+  manda il suono agli Altoparlanti Realtek. Il file delle regole sta in C:\Program Files\EqualizerAPO\config\cartelle-spotify.txt
+  (il servizio audio non legge la cartella utente). Strumenti in strumenti/audio. Per togliere tutto: disinstallare VB-Cable
+  e rimettere "Altoparlanti" come uscita predefinita.
