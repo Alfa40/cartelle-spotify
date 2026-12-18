@@ -547,6 +547,9 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/dalpc":
             from motore import dalpc
             return self._json(dalpc.stato())
+        if p == "/api/dalpc/suono":
+            from motore import dj_suono
+            return self._json(dj_suono.stato())
         m = re.match(r"^/api/scopri/(\w+)$", p)
         if m:
             from motore import scopri
@@ -673,11 +676,16 @@ class Gestore(BaseHTTPRequestHandler):
             nuovo, spieg = claude_dj.interpreta_progetto(str(corpo.get("nota", "")), corpo.get("progetto") or {})
             return self._json({"progetto": nuovo, "spiegazione": spieg})
         if p == "/api/eq":
-            from motore import equalizzatore
+            from motore import dj_suono, equalizzatore
+            dj_suono.mano()                  # il proprietario tocca l'equalizzatore: vince lui fino al brano dopo
             return self._json(equalizzatore.imposta(corpo))
         if p == "/api/eq/chiedi":
-            from motore import equalizzatore
+            from motore import dj_suono, equalizzatore
+            dj_suono.mano()
             return self._json(equalizzatore.chiedi(str(corpo.get("testo", ""))))
+        if p == "/api/dalpc/suono":
+            from motore import dj_suono
+            return self._json(dj_suono.imposta(corpo))
         if p == "/api/scopri":
             from motore import scopri
             return self._json({"id": scopri.avvia(corpo, log=log)})
@@ -716,6 +724,8 @@ def main() -> None:
     threading.Thread(target=ordina_controlla, daemon=True).start()
     from motore import dalpc
     dalpc.avvia(log)                     # «Dal PC»: giro delle 5, ascolti ogni ora, lavori chiesti dal telefono
+    from motore import dj_suono
+    dj_suono.avvia(log)                  # «DJ del suono»: l'equalizzatore cambia per ogni canzone che suona sul PC
     try:
         libreria.aggiorna_generi()
     except Exception as e:

@@ -39,6 +39,9 @@ ORA_GIRO = 5                      # ogni giorno alle 5
 _fila: "queue.Queue[tuple[str, dict, str]]" = queue.Queue()
 _in_fila: list[dict] = []
 _blocco = threading.Lock()
+# il token del PC lo rinnovano sia Node sia il «DJ del suono»: mentre Node lavora, il DJ non lo tocca
+blocco_token = threading.Lock()
+node_in_corso = threading.Event()
 _log = print
 
 
@@ -80,8 +83,13 @@ def _esegui(lavoro: str, dati: dict) -> dict:
         return _accedi()
     f = CART / "dati-lavoro.json"
     f.write_text(json.dumps(dati, ensure_ascii=False), encoding="utf-8")
-    r = subprocess.run([NODE, str(RUNNER), lavoro, str(f)], capture_output=True, text=True, encoding="utf-8",
-                       timeout=60 * 60, cwd=str(RUNNER.parent), creationflags=NASCOSTO)
+    with blocco_token:
+        node_in_corso.set()
+    try:
+        r = subprocess.run([NODE, str(RUNNER), lavoro, str(f)], capture_output=True, text=True, encoding="utf-8",
+                           timeout=60 * 60, cwd=str(RUNNER.parent), creationflags=NASCOSTO)
+    finally:
+        node_in_corso.clear()
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
     except Exception:

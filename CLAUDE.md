@@ -61,6 +61,19 @@ L’elenco degli strumenti usati da questo progetto (AI locali, programmi, libre
   l'orologio (giro alle 5, ascolti ogni ora), le scelte veloci e «Chiedi»; pagina showDalPC in js/app.js (#/dalpc).
   Dati in dati/dalpc. Indirizzo di ritorno del PC: http://127.0.0.1:8791/callback (non 8000: è già usata da un altro
   programma). Le proposte vanno solo nelle playlist di «Ordina» già create; i brani di una ricerca vanno nel Cuore.
+- 18/12/2026: «DJ del suono» (richiesta del proprietario). Il PC cambia l'equalizzatore di «Suono del PC» per ogni
+  canzone, e prepara in anticipo la canzone dopo in coda (la mette appena cambia brano). Scelte del proprietario:
+  1) la musica suona sulla cassa del PC (solo lì funziona); 2) la regolazione di ogni brano la sceglie Claude, che riceve
+  titolo e artista: scelto sapendo che va contro i Termini Spotify (dati Spotify dentro un'AI) e che consuma l'abbonamento;
+  3) se il proprietario muove i cursori o sceglie una regolazione pronta, vince lui fino al brano dopo, poi il DJ riprende;
+  4) l'interruttore sta in «Dal PC», e tutto «Suono del PC» si sposta in «Dal PC» (scheda «Suono»).
+  Supposizione prudente: un brano già sentito riusa la regolazione salvata, senza richiamare Claude.
+  Esempio con dati finti nell'artifact «Dal PC – esempio» (scheda Suono), approvato il 18/12/2026.
+  Costruito il 18/12/2026: dj/motore/dj_suono.py (guarda Spotify ogni 3 s, ogni 0,5 s vicino alla fine; mette il suono
+  della canzone dopo 0,15 s prima del cambio; Claude «haiku» per 3 brani alla volta; regolazioni in
+  dati/dalpc/suono_brani.json, interruttore in dati/dalpc/suono.json, parte spento). Indirizzi /api/dalpc/suono;
+  /api/eq e /api/eq/chiedi segnano la scelta a mano. Pagina: scheda «Suono» in showDalPC (js/app.js), pannello
+  eqPannello; il vecchio indirizzo #/eq porta lì. Il token del PC lo rinnova anche il DJ, ma mai mentre lavora Node.
 - 18/12/2026: la cassa Realtek ignora Equalizer APO. Scelta del proprietario: cassa virtuale VB-Cable (gratis, offerta
   libera). Uscita predefinita di Windows = "CABLE Input" (lì lavora Equalizer APO), che con "Ascolta questo dispositivo"
   manda il suono agli Altoparlanti Realtek. Il file delle regole sta in C:\Program Files\EqualizerAPO\config\cartelle-spotify.txt

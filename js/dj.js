@@ -194,6 +194,8 @@ export const eqImposta = (corpo) => pc('/api/eq', { method: 'POST', body: corpo,
 // ---------- Dal PC ----------
 export const dalpcStato = () => pc('/api/dalpc', { timeout: 15000 });
 export const dalpcAzione = (corpo) => pc('/api/dalpc', { method: 'POST', body: corpo, timeout: corpo.op === 'chiedi' ? 150000 : 20000 });
+export const dalpcSuono = () => pc('/api/dalpc/suono', { timeout: 10000 });
+export const dalpcSuonoImposta = (corpo) => pc('/api/dalpc/suono', { method: 'POST', body: corpo, timeout: 15000 });
 export const dalpcTelefono = (chiavi) => pc('/api/dalpc/telefono', { method: 'POST', body: { chiavi }, timeout: 20000 });
 export const eqChiedi = (testo) => pc('/api/eq/chiedi', { method: 'POST', body: { testo }, timeout: 150000 });
 export const scopriElenco = () => pc('/api/scopri', { timeout: 15000 });

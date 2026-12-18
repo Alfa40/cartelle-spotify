@@ -916,8 +916,33 @@ body:has(#sc-barra:not([hidden])) #sc-ris { margin-bottom: 96px; }
 .dp-scelte { display: grid; gap: 8px; max-height: 50dvh; overflow-y: auto; }
 .dp-scelta { width: 100%; min-height: 52px; text-align: left; padding: 0 16px; border-radius: var(--r-md); background: var(--surface-2); color: var(--text); box-shadow: none; font-weight: 900; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dp-scelta small { color: var(--muted); font-weight: 700; }
+/* scheda «Suono» di «Dal PC»: DJ del suono sopra, «Suono del PC» sotto */
+.dp-suono, .dp-suono-solo { display: grid; gap: 12px; }
+.dp-lista:has(> .dp-suono) { max-height: calc(100dvh - 260px); }   /* la scheda Suono usa tutta l'altezza */
+.dp-suono-solo { margin-top: 12px; }
+.dp-suono .card { margin: 0; }
+.dp-dj { background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: 8px 12px 12px 16px; }
+.dp-dj[hidden] { display: none; }
+.dp-dj-testa { display: flex; align-items: center; gap: 8px; }
+.dp-dj-testa b { flex: 1; font-weight: 900; font-size: 1.05rem; }
+.dp-dj-vuoto { margin: 4px 0 0; color: var(--muted); font-weight: 700; }
+.dp-dj-brano { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.dp-dj-brano .dp-cop { width: 44px; height: 44px; }
+.dp-dj-brano small { display: block; }
+.dp-dj-quando { display: block; font-size: .72rem; font-weight: 900; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.dp-dj-tag { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.dp-dj-tag span { background: var(--surface-2); border-radius: 99px; padding: 2px 10px; font-weight: 800; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.dp-dj-tag .mia { background: var(--t4); }
+.dp-dj-tag .pronta { background: var(--accent-soft); color: var(--accent-deep); }
+.dp-dj-tag .dp-dj-avviso { background: var(--danger-soft); color: var(--danger); }
+.dp-dj-tag .dp-dj-pensa { background: none; padding: 2px 0; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.dp-dj-pensa i { width: 14px; height: 14px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--accent); animation: dp-gira .8s linear infinite; }
+.dp-dj-tempo { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: .78rem; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dp-dj-tempo .dp-barra { flex: 1; margin: 0; height: 6px; }
+.dp-dj-tempo .dp-barra i { transition: width .5s linear; }
+.dp-dj-sep { height: 2px; background: var(--surface-2); border-radius: 2px; margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) { .dp-riga, .dp-risposta, .dp-pensa i { animation: none; } }
 @media (prefers-color-scheme: dark) {
-  .dp-chip, .dp-tondo.dp-chiedi { color: var(--accent); }
+  .dp-chip, .dp-tondo.dp-chiedi, .dp-dj-tag .pronta { color: var(--accent); }
   .dp-cop { background: hsl(var(--h) 35% 30%); }
 }

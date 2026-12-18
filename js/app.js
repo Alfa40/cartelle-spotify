@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=52';
-import * as api from './api.js?v=52';
-import * as folders from './folders.js?v=52';
-import * as lib from './library.js?v=52';
-import * as crit from './criteria.js?v=52';
-import * as catalog from './catalog.js?v=52';
-import * as tags from './tags.js?v=52';
-import { ICONS } from './icons.js?v=52';
-import * as dj from './dj.js?v=52';
-import * as spesa from './spesa.js?v=52';
-import * as studio from './studio.js?v=52';
-import { elencoBrani } from './brani.js?v=52';
-import * as ordina from './ordina.js?v=52';
-import * as scopri from './scopri.js?v=52';
+import * as auth from './auth.js?v=53';
+import * as api from './api.js?v=53';
+import * as folders from './folders.js?v=53';
+import * as lib from './library.js?v=53';
+import * as crit from './criteria.js?v=53';
+import * as catalog from './catalog.js?v=53';
+import * as tags from './tags.js?v=53';
+import { ICONS } from './icons.js?v=53';
+import * as dj from './dj.js?v=53';
+import * as spesa from './spesa.js?v=53';
+import * as studio from './studio.js?v=53';
+import { elencoBrani } from './brani.js?v=53';
+import * as ordina from './ordina.js?v=53';
+import * as scopri from './scopri.js?v=53';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1146,7 +1146,6 @@ async function showRemix() {
     <section class="card">
       <h3>Altro</h3>
       <div class="row">
-        <button class="small" onclick="location.hash='#/eq'">Suono del PC</button>
         <button class="small" onclick="location.hash='#/spesa'">🛒 Lista della spesa</button>
         <button class="small" onclick="location.hash='#/catalogo'">🔎 Cosa è in vendita</button>
         <button class="small" id="dj-forget">Scollega</button>
@@ -2221,16 +2220,13 @@ const EQ_ICO = {
 };
 const EQ_CURS = [['bassi', 'Bassi'], ['voci', 'Voci'], ['acuti', 'Acuti']];
 
-async function showEq() {
-  btnLogout.hidden = false;
-  const here = location.hash;
-  app.innerHTML = `<button class="link back" onclick="history.length > 1 ? history.back() : (location.hash='#/remix')">← Indietro</button>
-    <section class="card" id="eq"><p class="muted">Chiedo al PC…</p></section>`;
-  const box = document.getElementById('eq');
-  if (!dj.configured()) { box.innerHTML = '<p>Serve il PC del DJ AI: collegalo nella pagina DJ AI.</p>'; return; }
+// Pannello «Suono del PC»: sta nella scheda «Suono» di «Dal PC». qui() = la pagina è ancora aperta.
+// Restituisce { ricarica }: la usa il «DJ del suono» quando cambia la regolazione (i cursori scorrono al valore nuovo).
+async function eqPannello(box, qui) {
+  box.innerHTML = '<p class="muted">Chiedo al PC…</p>';
   let s;
-  try { s = await dj.eqStato(); } catch (e) { box.innerHTML = `<p class="error">Il PC non risponde: ${esc(e.message)}</p>`; return; }
-  if (location.hash !== here) return;
+  try { s = await dj.eqStato(); } catch (e) { box.innerHTML = `<p class="error">Il PC non risponde: ${esc(e.message)}</p>`; return null; }
+  if (!qui()) return null;
   let avanzate = sessionStorage.getItem('sp_eq_avanzate') !== '0', timer = null;
   let fase = '', risposta = null, testo = '';             // fase: '' | 'pensa' | 'fatto'
   const segno = (g) => (g > 0 ? '+' : '') + g;
@@ -2271,13 +2267,13 @@ async function showEq() {
         const val = Math.round(da[c] + (s.v[c] - da[c]) * e);
         r.value = val; r.nextElementSibling.textContent = segno(val);
       }
-      if (k < 1 && location.hash === here) requestAnimationFrame(passo);
+      if (k < 1 && qui()) requestAnimationFrame(passo);
     };
     requestAnimationFrame(passo);
   };
   const manda = async (corpo, ridisegna = true) => {        // mentre trascini un cursore non si ridisegna (il dito non perde il cursore)
     try { const n = await dj.eqImposta(corpo); if (ridisegna) s = n; } catch (e) { toast(`Non riesco: ${e.message}`); }
-    if (ridisegna && location.hash === here) disegna();
+    if (ridisegna && qui()) disegna();
   };
   const chiedi = async () => {
     testo = (box.querySelector('#eq-testo')?.value || '').trim();
@@ -2285,7 +2281,7 @@ async function showEq() {
     fase = 'pensa'; disegna();
     const da = { ...s.v };
     try { risposta = await dj.eqChiedi(testo); } catch (e) { risposta = { niente: true, frase: `Il PC non risponde: ${e.message}` }; }
-    if (location.hash !== here) return;
+    if (!qui()) return;
     if (risposta.stato) s = risposta.stato;
     fase = 'fatto'; avanzate = true; disegna();
     if (!risposta.niente) anima(da);
@@ -2331,7 +2327,20 @@ async function showEq() {
     r.nextElementSibling.textContent = segno(Number(r.value));
     clearTimeout(timer); timer = setTimeout(() => manda({ v: s.v }, false), 250);   // il suono cambia mentre trascini
   };
-  box.onchange = (ev) => { if (ev.target.closest('[data-eq-c]')) { if (fase === 'fatto') fase = ''; disegna(); } };
+  box.onchange = (ev) => { if (ev.target.closest('[data-eq-c]')) { tocco = false; if (fase === 'fatto') fase = ''; disegna(); } };
+  let tocco = false;                                        // mentre il dito è su un cursore il DJ non ridisegna
+  box.onpointerdown = (ev) => { if (ev.target.closest('[data-eq-c]')) tocco = true; };
+  box.onpointerup = box.onpointercancel = () => { tocco = false; };
+  return {
+    ricarica: async () => {
+      if (tocco || fase === 'pensa') return;
+      const da = { ...s.v };
+      try { s = await dj.eqStato(); } catch { return; }
+      if (!qui() || tocco) return;
+      if (fase === 'fatto') fase = '';
+      disegna(); anima(da);
+    },
+  };
 }
 
 // ---------- Dal PC: il PC lavora da solo con Spotify (brani nuovi, mix di ogni giorno, Chiedi) ----------
@@ -2352,6 +2361,9 @@ const DP_TESTI = {
     'La scritta verde è la playlist. Toccala per cambiarla.', 'La X toglie il brano solo da quella playlist. Per le altre può ancora tornare.',
     'I mix accesi si rifanno da soli ogni giorno.', 'Il fumetto in alto serve a chiedere. Scrivi un mix o una ricerca, con parole tue.',
     'Le tue playlist fatte a mano non le tocca mai.'],
+  aiuto_suono: ['Cambia il suono della cassa del PC.', 'Il DJ sceglie il suono di ogni canzone. Ci pensa Claude.',
+    'Prepara la canzone dopo, prima che parta. Così non aspetti.', 'Una canzone già sentita è subito pronta.',
+    'Se muovi tu i cursori, vinci tu fino alla canzone dopo.', 'Funziona solo se la musica suona sul PC.'],
 };
 const dpQuando = (t) => {
   if (!t) return '';
@@ -2360,6 +2372,7 @@ const dpQuando = (t) => {
   return d.toDateString() === oggi.toDateString() ? `Oggi ${ora}` : d.toDateString() === ieri.toDateString() ? `Ieri ${ora}` : `${d.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })} ${ora}`;
 };
 let dpScheda = 'proposte';
+const dpMinuti = (ms) => { const x = Math.floor((ms || 0) / 1000); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
 
 async function showDalPC() {
   btnLogout.hidden = false;
@@ -2368,7 +2381,7 @@ async function showDalPC() {
       <button class="dp-tondo dp-chiedi" data-dp-chiedi aria-label="Chiedi al PC" hidden>${DP_ICO.chiedi}</button><button class="dp-tondo" data-dp-aiuto aria-label="Come funziona">?</button></div>
     <div id="dp"><p class="muted center">Chiedo al PC…</p></div>`;
   app.querySelector('[data-dp-su]').onclick = () => { location.hash = ''; };
-  app.querySelector('[data-dp-aiuto]').onclick = () => sheet(`<h3>Come funziona</h3>${DP_TESTI.aiuto.map((t) => `<p>${esc(t)}</p>`).join('')}<div class="row"><button class="primary" onclick="this.closest('.sheet-wrap').click()">Ok</button></div>`);
+  app.querySelector('[data-dp-aiuto]').onclick = () => sheet(`<h3>Come funziona</h3>${DP_TESTI[dpScheda === 'suono' ? 'aiuto_suono' : 'aiuto'].map((t) => `<p>${esc(t)}</p>`).join('')}<div class="row"><button class="primary" onclick="this.closest('.sheet-wrap').click()">Ok</button></div>`);
   const box = document.getElementById('dp');
   if (!dj.configured()) { box.innerHTML = '<section class="card"><p>Serve il PC del DJ AI: collegalo nella pagina DJ AI.</p></section>'; return; }
   const qui = () => location.hash === here;
@@ -2433,7 +2446,8 @@ async function showDalPC() {
         <ol><li>Nella tua app Spotify (developer.spotify.com → Dashboard → la tua app → Edit) aggiungi l'indirizzo:<br><code>${esc(s.ritorno)}</code></li>
           <li>Tocca Collega. Sul PC si apre Spotify: se chiede il permesso, va dato lì.</li></ol>
         ${lav ? '<p class="muted">Aspetto Spotify sul PC…</p>' : '<button class="primary" data-dp-collega>Collega</button>'}
-        ${s.lavoro?.errore ? `<p class="error">${esc(s.lavoro.errore)}</p>` : ''}</section>`;
+        ${s.lavoro?.errore ? `<p class="error">${esc(s.lavoro.errore)}</p>` : ''}</section><div class="dp-suono-solo"></div>`;
+      montaSuono(box.querySelector('.dp-suono-solo'));       // «Suono del PC» funziona anche senza Spotify
       return;
     }
     const n = s.proposte.length;
@@ -2444,6 +2458,7 @@ async function showDalPC() {
         <div class="dp-testo"><b>${esc(m.nome)}</b><small>${m.acceso ? (m.quando ? `${esc(dpQuando(m.quando))} · ${m.brani} brani` : 'Da domani 5:00') : 'Spento'}</small></div>
         <button class="dp-int" role="switch" aria-checked="${m.acceso}" aria-label="Ogni giorno: ${esc(m.nome)}" data-dp-mix="${esc(m.id)}"><i></i></button></div>`).join('')
       : `<div class="dp-vuoto">${DP_ICO.nota}<span>Nessun mix: crealo con il fumetto</span></div>`;
+    else if (dpScheda === 'suono') corpo = '';
     else corpo = s.fatto.length ? s.fatto.map((f, i) => `<div class="dp-riga" style="animation-delay:${i * 40}ms">
         <div class="dp-testo"><b>${esc(f.c)}</b><small>${esc(dpQuando(f.q))} · ${esc(f.annullato ? 'annullato' : f.s)}</small></div>
         ${f.annulla && !s.fila?.length ? '<button class="dp-annulla" data-dp-annulla>Annulla</button>' : ''}</div>`).join('')
@@ -2451,10 +2466,75 @@ async function showDalPC() {
     const lista = box.querySelector('.dp-lista'), su = lista?.scrollTop || 0;
     box.innerHTML = `<div class="dp-stato"><div class="dp-pc">${DP_ICO.pc}</div><div class="dp-dove">${stato()}</div>
         ${s.fila?.length ? '' : '<button class="dp-tasto chiaro" data-dp-adesso>Fai adesso</button>'}</div>
-      <div class="dp-seg" role="tablist">${[['proposte', 'Proposte'], ['mix', 'Mix'], ['fatto', 'Fatto']].map(([k, t]) => `<button role="tab" data-dp-s="${k}" aria-selected="${dpScheda === k}">${t}${k === 'proposte' && n ? ` <span class="dp-num">${n}</span>` : ''}</button>`).join('')}</div>
+      <div class="dp-seg" role="tablist">${[['proposte', 'Proposte'], ['mix', 'Mix'], ['suono', 'Suono'], ['fatto', 'Fatto']].map(([k, t]) => `<button role="tab" data-dp-s="${k}" aria-selected="${dpScheda === k}">${t}${k === 'proposte' && n ? ` <span class="dp-num">${n}</span>` : ''}</button>`).join('')}</div>
       <div class="dp-lista">${corpo}</div>
       ${dpScheda === 'proposte' && n && !s.fila?.length ? `<div class="dp-piede"><button class="dp-tasto" data-dp-applica>Applica ${n}</button></div>` : ''}`;
+    if (dpScheda === 'suono') montaSuono(box.querySelector('.dp-lista'));
     if (lista) box.querySelector('.dp-lista').scrollTop = su;
+  };
+
+  // ---- scheda «Suono»: «DJ del suono» + «Suono del PC». Resta la stessa anche quando la pagina si ridisegna ----
+  let suono = null, djGiro = 0;
+  const djTag = (v) => v ? EQ_CURS.map(([k, n]) => `<span>${n} ${v[k] > 0 ? '+' : ''}${v[k]}</span>`).join('') : '';
+  const djPensa = (d) => d.errore ? '<span class="dp-dj-avviso">Claude non risponde</span>' : '<span class="dp-dj-pensa"><i></i>Claude ci pensa…</span>';
+  const djDisegna = () => {
+    const el = suono.el.querySelector('.dp-dj'), d = suono.d;
+    el.hidden = !s.collegato || !d;
+    if (el.hidden) return;
+    const a = d.adesso, b = d.dopo;
+    let ora = '';
+    if (a) ora = !d.sul_pc ? `<span class="dp-dj-avviso">Suona su «${esc(d.dispositivo || 'altro')}»</span>`
+      : a.mio ? '<span class="mia">Scelta tua · fino al brano dopo</span>' : a.pronto ? `<span>${esc(a.perche)}</span>` : djPensa(d);
+    el.innerHTML = `<div class="dp-dj-testa"><b>DJ del suono</b>
+        <button class="dp-int" role="switch" aria-checked="${d.acceso}" aria-label="DJ del suono" data-dj-int><i></i></button></div>
+      ${!d.acceso ? '' : !a ? '<p class="dp-dj-vuoto">Niente in riproduzione</p>' : `
+      <div class="dp-dj-brano"><div class="dp-cop" style="--h:${hue(a.a)}">${DP_ICO.nota}</div>
+        <div class="dp-testo"><span class="dp-dj-quando">Adesso</span><b>${esc(a.t)}</b><small>${esc(a.a)}</small><div class="dp-dj-tag">${ora}</div></div></div>
+      <div class="dp-dj-tempo"><span data-dj-pos></span><div class="dp-barra"><i data-dj-bar></i></div><span>${dpMinuti(a.dur)}</span></div>
+      ${b ? `<div class="dp-dj-sep"></div><div class="dp-dj-brano"><div class="dp-cop" style="--h:${hue(b.a)}">${DP_ICO.nota}</div>
+        <div class="dp-testo"><span class="dp-dj-quando">Dopo</span><b>${esc(b.t)}</b><small>${esc(b.a)}</small>
+          <div class="dp-dj-tag">${b.pronto ? `<span class="pronta">Pronta</span>${djTag(b.v)}` : djPensa(d)}</div></div></div>` : ''}`}`;
+    djTempo();
+  };
+  const djTempo = () => {        // la barra avanza da sola tra una domanda al PC e l'altra
+    const a = suono?.d?.adesso, bar = suono?.el.querySelector('[data-dj-bar]');
+    if (!a || !bar) return;
+    const pos = Math.min(a.dur, a.pos + (a.suona ? Date.now() - suono.preso : 0));
+    bar.style.width = `${a.dur ? (100 * pos) / a.dur : 0}%`;
+    suono.el.querySelector('[data-dj-pos]').textContent = dpMinuti(pos);
+  };
+  const djChiedi = async () => {
+    clearTimeout(djGiro);
+    if (!qui() || !suono?.el.isConnected || !s.collegato) return;
+    if (!document.hidden) {
+      try {
+        const d = await dj.dalpcSuono();
+        if (!qui()) return;
+        const cambiato = suono.d && d.applicato !== suono.d.applicato;
+        suono.d = d; suono.preso = Date.now(); djDisegna();
+        if (cambiato) suono.eq?.ricarica();                   // il DJ ha cambiato il suono: i cursori scorrono
+      } catch { /* riprova */ }
+    }
+    djGiro = setTimeout(djChiedi, 2000);
+  };
+  const montaSuono = (slot) => {
+    if (!suono) {
+      const el = document.createElement('div');
+      el.className = 'dp-suono';
+      el.innerHTML = '<section class="dp-dj" hidden></section><section class="card" id="eq"></section>';
+      suono = { el, eq: null, d: null, preso: 0 };
+      eqPannello(el.querySelector('#eq'), qui).then((p) => { if (suono) suono.eq = p; });
+      el.addEventListener('click', async (ev) => {
+        if (!ev.target.closest('[data-dj-int]')) return;
+        const acceso = !suono.d?.acceso;
+        try { suono.d = await dj.dalpcSuonoImposta({ acceso }); suono.preso = Date.now(); djDisegna(); toast(acceso ? 'DJ acceso' : 'DJ spento', 2000); }
+        catch (e) { toast('Il PC non risponde: ' + e.message); }
+      });
+      const t = setInterval(() => { if (!qui()) clearInterval(t); else if (suono.el.isConnected && !document.hidden) djTempo(); }, 500);
+    }
+    slot.replaceChildren(suono.el);
+    if (suono.d) djDisegna();
+    djChiedi();
   };
 
   box.onclick = async (e) => {
@@ -2565,7 +2645,7 @@ function route() {
   else if ((m = h.match(/^#\/casuale(?:\/(\w+))?$/))) showCriteria(m[1]);
   else if (h === '#/catalogo') showCatalog();
   else if (h === '#/remix') showRemix();
-  else if (h === '#/eq') showEq();
+  else if (h === '#/eq') { dpScheda = 'suono'; location.replace('#/dalpc'); }   // «Suono del PC» ora sta in «Dal PC»
   else if (h === '#/dalpc') showDalPC();
   else if (h === '#/spesa') showSpesa();
   else if ((m = h.match(/^#\/scopri\/(.+)$/))) showScopri(decodeURIComponent(m[1]));
