@@ -108,16 +108,26 @@ def _salva_stato(s: dict) -> None:
     _scrivi_regole(s)
 
 
+_abbassa = [0.0]          # dB tolti per un attimo dal «DJ del suono» durante le sfumature (non si salva)
+
+
+def attenua(db: float) -> None:
+    """Sfumatura del DJ: abbassa il volume di db (0 = normale), senza toccare la regolazione salvata."""
+    _abbassa[0] = max(0.0, float(db))
+    _scrivi_regole(_leggi_stato())
+
+
 def _scrivi_regole(s: dict) -> None:
     if not s["acceso"]:
-        REGOLE.write_text("# Equalizzatore spento: suono normale\n", encoding="utf-8")
+        REGOLE.write_text(f"Preamp: {-_abbassa[0]:.1f} dB\n" if _abbassa[0] else "# Equalizzatore spento: suono normale\n",
+                          encoding="utf-8")
         return
     v = s["v"]
     # il volume generale scende quanto la spinta più alta: così i bassi al massimo non gracchiano (niente distorsione)
     spinta = max([0.0, *v.values(), *(x["db"] for x in s["ritocchi"])])
     if s["stereo"] == "largo":
         spinta += 2.5
-    righe = ["# Scritto dalla web app (Suono del PC)", f"Preamp: {s['volume'] - spinta - 0.5:.1f} dB"]
+    righe = ["# Scritto dalla web app (Suono del PC)", f"Preamp: {s['volume'] - spinta - 0.5 - _abbassa[0]:.1f} dB"]
     righe += [f"Filter: ON {FILTRO[k]} Gain {v[k]:.1f} dB" + (" Q 0.7" if k == "voci" else "") for k in CURSORI if v[k]]
     righe += [f"Filter: ON PK Fc {x['hz']} Hz Gain {x['db']:.1f} dB Q {x['q']:.2f}" for x in s["ritocchi"]]
     if STEREO[s["stereo"]]:

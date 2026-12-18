@@ -928,6 +928,22 @@ body:has(#sc-barra:not([hidden])) #sc-ris { margin-bottom: 96px; }
 .dp-indic { min-height: 40px; padding: 0 14px; border-radius: 99px; background: var(--surface-2); color: var(--text); box-shadow: none; font-weight: 900; font-size: .9rem; display: inline-flex; align-items: center; gap: 6px; position: relative; }
 .dp-indic::after { content: ''; position: absolute; inset: -4px 0; }
 .dp-indic:active { transform: scale(.94); }
+.dp-dj-testa { flex-wrap: wrap; row-gap: 6px; }
+.dp-dj-testa b { flex: 1 0 calc(100% - 80px); order: 0; }
+.dp-dj-testa .dp-int { order: 1; }
+.dp-dj-testa .dp-indic { order: 2; }
+.dp-durate { display: flex; gap: 8px; margin: 10px 0; }
+.dp-durate button { flex: 1; min-height: 48px; border-radius: 99px; background: var(--surface-2); color: var(--text); box-shadow: none; font-weight: 900; }
+.dp-durate button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.dp-festa-lista { max-height: 40dvh; overflow-y: auto; margin: 8px 0; display: grid; gap: 6px; overscroll-behavior: contain; }
+.dp-festa-riga { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border-radius: var(--r-sm); padding: 6px 6px 6px 12px; font-weight: 800; font-size: .92rem; }
+.dp-festa-riga .n { color: var(--muted); width: 22px; flex: none; font-variant-numeric: tabular-nums; }
+.dp-festa-riga .tt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dp-festa-riga small { display: block; color: var(--muted); font-weight: 700; }
+.dp-taglio { flex: none; min-height: 40px; padding: 0 10px; border-radius: 99px; background: var(--t1); color: var(--text); box-shadow: none; font-weight: 900; font-size: .8rem; display: inline-flex; align-items: center; gap: 4px; }
+.dp-mini { min-height: 44px; padding: 0 12px; border-radius: 99px; background: var(--surface-2); color: var(--text); box-shadow: none; font-weight: 900; font-size: .88rem; flex: none; }
+.dp-mini.rosso { background: var(--danger-soft); color: var(--danger); }
+.dp-rosso { background: var(--danger); }
 .dp-regole { display: grid; gap: 8px; max-height: 35dvh; overflow-y: auto; margin-bottom: 12px; }
 .dp-regola { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border-radius: var(--r-md); padding: 6px 6px 6px 14px; font-weight: 800; }
 .dp-regola span { flex: 1; overflow-wrap: anywhere; }

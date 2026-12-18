@@ -2,9 +2,9 @@
 // Le candidate le trova il PC (Deezer: artisti simili e radio) e le esamina come in "Ordina" (genere, lingua, mood);
 // qui si tengono quelle che somigliano alla partenza, secondo le tue regole, e si cercano su Spotify per farle partire.
 // 👍 / 👎 insegnano: artisti e generi che ti piacciono salgono, quelli che non ti piacciono scendono o spariscono.
-import { spotify } from './api.js?v=54';
-import { norm } from './catalog.js?v=54';
-import * as ordina from './ordina.js?v=54';
+import { spotify } from './api.js?v=55';
+import { norm } from './catalog.js?v=55';
+import * as ordina from './ordina.js?v=55';
 
 const KV = 'sp_scopri_voti', KU = 'sp_scopri_uri', KO = 'sp_scopri_opz';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };

@@ -78,6 +78,25 @@ L’elenco degli strumenti usati da questo progetto (AI locali, programmi, libre
   volta che sceglie il suono; si aggiungono e si tolgono da un tasto «Indicazioni» nella scheda del DJ. Quando cambiano,
   le regolazioni già salvate si cancellano e si rifanno con le regole nuove. Esempio approvato e costruito il 18/12/2026
   (dati/dalpc/suono_regole.json, al massimo 20 da 150 lettere).
+- 18/12/2026: «Festa» e dissolvenza nel DJ del suono (risposte del proprietario). Tasto «Festa» nella scheda del DJ:
+  si scrive lo stile (es. «festa disco») e si sceglie la durata (1-4 ore); Claude sceglie i brani da tutto Spotify e
+  l'ordine (scelto sapendo che va contro i Termini); il PC cerca ogni brano su Spotify, crea la playlist «Festa · …» e la
+  fa partire sul PC. Le feste restano nella scheda Mix con «Rifai» e «Cancella» (con conferma).
+  Tagli: mentre fa la festa Claude segna per ogni brano se tagliarlo 0, 30 o 60 s prima della fine; si vedono
+  nell'elenco e si possono togliere. Dissolvenza: sovrapposizione vera solo con l'app Spotify del PC (il lettore in Chrome
+  non ce l'ha) e solo a fine brano naturale: scelta «app + salto alla fine» = quando taglia, il DJ salta agli ultimi
+  secondi così Spotify sovrappone lo stesso. Da provare prima e riferire come suona. Serve installare l'app Spotify (chiedere).
+  Correzione del proprietario: il taglio può stare in qualsiasi punto (non solo 30 o 60 s), purché il passaggio sia
+  sempre fluido e naturale, mai un taglio netto. Claude sceglie per ogni brano il punto e la durata della sfumatura
+  (3-10 s). Il PC ascolta il ritmo per tagliare a fine battuta: il proprietario CAMBIA la regola «niente analisi
+  dell'audio di Spotify» per questo solo scopo, sapendo che va contro i Termini. Si ascolta il suono che esce
+  (ffmpeg da «CABLE Output», battute con librosa, già sul PC), senza registrarlo né salvarlo.
+  App Spotify del PC (Microsoft Store) già installata, dissolvenza già accesa a 8 s dal proprietario (si imposta solo
+  a mano: le versioni nuove non la tengono più nel file prefs).
+  Esempio approvato e costruito il 18/12/2026: dj/motore/festa.py (Claude sceglie, il PC cerca su Spotify tra 5 risultati,
+  crea la playlist, la fa partire sull'app Spotify del PC; dati/dalpc/festa_bozza.json e feste.json), taglio in
+  dj/motore/dj_suono.py (_taglia: ascolto 6 s con ffmpeg+librosa, punto a inizio battuta, volume giù fino a −30 dB con
+  equalizzatore.attenua, salto agli ultimi 8,5 s, volume su). I tagli funzionano solo con il DJ acceso. Indirizzo /api/dalpc/festa.
 - 18/12/2026: la cassa Realtek ignora Equalizer APO. Scelta del proprietario: cassa virtuale VB-Cable (gratis, offerta
   libera). Uscita predefinita di Windows = "CABLE Input" (lì lavora Equalizer APO), che con "Ascolta questo dispositivo"
   manda il suono agli Altoparlanti Realtek. Il file delle regole sta in C:\Program Files\EqualizerAPO\config\cartelle-spotify.txt

@@ -550,6 +550,9 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/dalpc/suono":
             from motore import dj_suono
             return self._json(dj_suono.stato())
+        if p == "/api/dalpc/festa":
+            from motore import festa
+            return self._json(festa.stato())
         m = re.match(r"^/api/scopri/(\w+)$", p)
         if m:
             from motore import scopri
@@ -686,6 +689,9 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/dalpc/suono":
             from motore import dj_suono
             return self._json(dj_suono.imposta(corpo))
+        if p == "/api/dalpc/festa":
+            from motore import festa
+            return self._json(festa.azione(corpo))
         if p == "/api/scopri":
             from motore import scopri
             return self._json({"id": scopri.avvia(corpo, log=log)})

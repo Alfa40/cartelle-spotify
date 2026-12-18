@@ -1,6 +1,6 @@
 // Criteri del casuale e mix salvati (es. Festa, Relax, Palestra).
-import { genresOf, isFavorite, isForgotten, isRecent, isLiked } from './library.js?v=54';
-import { familiesOf, moodsOf, isItalian, isVersion, voteOf } from './tags.js?v=54';
+import { genresOf, isFavorite, isForgotten, isRecent, isLiked } from './library.js?v=55';
+import { familiesOf, moodsOf, isItalian, isVersion, voteOf } from './tags.js?v=55';
 
 // Criteri vuoti = nessun filtro.
 export const empty = () => ({

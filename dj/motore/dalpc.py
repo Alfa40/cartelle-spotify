@@ -208,7 +208,13 @@ def stato() -> dict:
                   for i, e in enumerate(fatto)],
         "ascolti": len(json.loads(_leggi("memoria.json", {}).get("sp_history") or '{"tracks":{}}').get("tracks", {})),
         "risposta": _leggi("risposta.json", {}),
+        "feste": _feste(),
     }
+
+
+def _feste() -> list:
+    from . import festa                  # le feste del DJ del suono (scheda Mix)
+    return festa.elenco()
 
 
 def _cambia_scelte(fn) -> None:

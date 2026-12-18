@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=54';
-import * as api from './api.js?v=54';
-import * as folders from './folders.js?v=54';
-import * as lib from './library.js?v=54';
-import * as crit from './criteria.js?v=54';
-import * as catalog from './catalog.js?v=54';
-import * as tags from './tags.js?v=54';
-import { ICONS } from './icons.js?v=54';
-import * as dj from './dj.js?v=54';
-import * as spesa from './spesa.js?v=54';
-import * as studio from './studio.js?v=54';
-import { elencoBrani } from './brani.js?v=54';
-import * as ordina from './ordina.js?v=54';
-import * as scopri from './scopri.js?v=54';
+import * as auth from './auth.js?v=55';
+import * as api from './api.js?v=55';
+import * as folders from './folders.js?v=55';
+import * as lib from './library.js?v=55';
+import * as crit from './criteria.js?v=55';
+import * as catalog from './catalog.js?v=55';
+import * as tags from './tags.js?v=55';
+import { ICONS } from './icons.js?v=55';
+import * as dj from './dj.js?v=55';
+import * as spesa from './spesa.js?v=55';
+import * as studio from './studio.js?v=55';
+import { elencoBrani } from './brani.js?v=55';
+import * as ordina from './ordina.js?v=55';
+import * as scopri from './scopri.js?v=55';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -2364,6 +2364,7 @@ const DP_TESTI = {
   aiuto_suono: ['Cambia il suono della cassa del PC.', 'Il DJ sceglie il suono di ogni canzone. Ci pensa Claude.',
     'Prepara la canzone dopo, prima che parta. Così non aspetti.', 'Una canzone già sentita è subito pronta.',
     'Se muovi tu i cursori, vinci tu fino alla canzone dopo.', 'In «Indicazioni» scrivi le tue regole. Il DJ le segue sempre.',
+    'Festa: Claude sceglie i brani e dove tagliarli. Il PC taglia a fine battuta e sfuma piano. Mai tagli netti.',
     'Funziona solo se la musica suona sul PC.'],
 };
 const dpQuando = (t) => {
@@ -2454,11 +2455,15 @@ async function showDalPC() {
     const n = s.proposte.length;
     let corpo;
     if (dpScheda === 'proposte') corpo = n ? s.proposte.map(riga).join('') : `<div class="dp-vuoto">${DP_ICO.ok}<span>Tutto in ordine</span></div>`;
-    else if (dpScheda === 'mix') corpo = s.mix.length ? s.mix.map((m, i) => `<div class="dp-riga" style="animation-delay:${i * 40}ms">
+    else if (dpScheda === 'mix') corpo = (s.feste || []).map((f, i) => `<div class="dp-riga" style="animation-delay:${i * 40}ms">
+        <div class="dp-cop" style="--h:${hue(f.nome)}">${DP_ICO.nota}</div>
+        <div class="dp-testo"><b>${esc(f.nome)}</b><small>${f.n} brani · ${f.ore} ${f.ore > 1 ? 'ore' : 'ora'}</small></div>
+        <button class="dp-mini" data-dp-rifai="${esc(f.id)}">Rifai</button><button class="dp-mini rosso" data-dp-cancella="${esc(f.id)}">Cancella</button></div>`).join('')
+      + (s.mix.length || s.feste?.length ? s.mix.map((m, i) => `<div class="dp-riga" style="animation-delay:${i * 40}ms">
         <div class="dp-cop" style="--h:${hue(m.nome)}">${DP_ICO.nota}</div>
         <div class="dp-testo"><b>${esc(m.nome)}</b><small>${m.acceso ? (m.quando ? `${esc(dpQuando(m.quando))} · ${m.brani} brani` : 'Da domani 5:00') : 'Spento'}</small></div>
         <button class="dp-int" role="switch" aria-checked="${m.acceso}" aria-label="Ogni giorno: ${esc(m.nome)}" data-dp-mix="${esc(m.id)}"><i></i></button></div>`).join('')
-      : `<div class="dp-vuoto">${DP_ICO.nota}<span>Nessun mix: crealo con il fumetto</span></div>`;
+      : `<div class="dp-vuoto">${DP_ICO.nota}<span>Nessun mix: crealo con il fumetto</span></div>`);
     else if (dpScheda === 'suono') corpo = '';
     else corpo = s.fatto.length ? s.fatto.map((f, i) => `<div class="dp-riga" style="animation-delay:${i * 40}ms">
         <div class="dp-testo"><b>${esc(f.c)}</b><small>${esc(dpQuando(f.q))} · ${esc(f.annullato ? 'annullato' : f.s)}</small></div>
@@ -2486,8 +2491,10 @@ async function showDalPC() {
     let ora = '';
     if (a) ora = !d.sul_pc ? `<span class="dp-dj-avviso">Suona su «${esc(d.dispositivo || 'altro')}»</span>`
       : a.mio ? '<span class="mia">Scelta tua · fino al brano dopo</span>' : a.pronto ? `<span>${esc(a.perche)}</span>` : djPensa(d);
+    if (a?.taglio && d.sul_pc) ora += `<span class="mia">Taglio a ${dpMinuti(a.taglio)} · fine battuta</span>`;
     const nr = (d.regole || []).length;
     el.innerHTML = `<div class="dp-dj-testa"><b>DJ del suono</b>
+        <button class="dp-indic" data-dj-festa>Festa</button>
         <button class="dp-indic" data-dj-regole>Indicazioni${nr ? ` <span class="dp-num">${nr}</span>` : ''}</button>
         <button class="dp-int" role="switch" aria-checked="${d.acceso}" aria-label="DJ del suono" data-dj-int><i></i></button></div>
       ${!d.acceso ? '' : !a ? '<p class="dp-dj-vuoto">Niente in riproduzione</p>' : `
@@ -2548,6 +2555,72 @@ async function showDalPC() {
     };
     ridisegna();
   };
+  // «Festa»: Claude sceglie brani e ordine da tutto Spotify, e dove tagliare; il PC la fa partire
+  const djFesta = () => {
+    let stile = '', ore = 3, f = null, giro = 0, aperto = true;
+    const sh = sheet('<div id="dp-fe"></div>'), el = sh.el.querySelector('#dp-fe');
+    const chiudi = () => { aperto = false; clearTimeout(giro); sh.close(); };
+    sh.el.parentElement.addEventListener('click', (ev) => { if (ev.target === sh.el.parentElement) { aperto = false; clearTimeout(giro); } });
+    const testa = (t) => `<div class="dp-sh-testa"><h3>${esc(t)}</h3><button class="dp-tondo" data-x aria-label="Chiudi">${DP_ICO.x}</button></div>`;
+    const ridisegna = () => {
+      const fase = f?.fase || '', b = f?.bozza;
+      if (fase === 'pensa' || fase === 'cerca' || fase === 'parte') {
+        el.innerHTML = testa('Festa') + `<div class="dp-pensa"><i></i>${fase === 'pensa' ? 'Claude sceglie i brani…' : fase === 'cerca' ? 'Cerco i brani su Spotify…' : 'La faccio partire…'}</div>`;
+      } else if (fase === 'pronta' && b) {
+        el.innerHTML = testa(b.nome) + `<div class="dp-risposta"><b>${b.brani.length} brani · ${b.ore} h</b><small>${esc(b.stile)}${b.persi?.length ? ` · ${b.persi.length} non trovati` : ''}</small></div>
+          <div class="dp-festa-lista">${b.brani.map((x, i) => `<div class="dp-festa-riga"><span class="n">${i + 1}</span><span class="tt">${esc(x.t)}<small>${esc(x.a)} · sfuma ${x.sfuma} s</small></span>
+            ${x.taglio ? `<button class="dp-taglio" data-taglio="${i}" aria-label="Togli il taglio">Taglio ${dpMinuti(x.taglio)} ${dpI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>` : ''}</div>`).join('')}</div>
+          ${f.errore ? `<p class="error">${esc(f.errore)}</p>` : ''}
+          <div class="row"><button class="ghost" data-cambia>Cambia</button><button class="primary" data-parti>Fai partire</button></div>`;
+      } else {
+        el.innerHTML = testa('Festa') + `<textarea class="dp-campo dp-campo-basso" maxlength="200" placeholder="Es. festa disco anni 80">${esc(stile)}</textarea>
+          <div class="dp-durate">${[1, 2, 3, 4].map((h) => `<button data-ore="${h}" aria-pressed="${ore === h}">${h} h</button>`).join('')}</div>
+          ${f?.errore ? `<p class="error">${esc(f.errore)}</p>` : ''}
+          <div class="row"><button class="primary" data-prepara>Prepara</button></div>`;
+      }
+    };
+    const segui = async () => {
+      clearTimeout(giro);
+      if (!aperto || !qui()) return;
+      try { f = await dj.dalpcFesta(); } catch { /* riprova */ }
+      if (!aperto) return;
+      ridisegna();
+      if (['pensa', 'cerca', 'parte'].includes(f?.fase)) giro = setTimeout(segui, 2000);
+    };
+    const fai = async (corpo) => {
+      try { f = await dj.dalpcFestaAzione(corpo); } catch (e) { toast('Il PC non risponde: ' + e.message); return null; }
+      return f;
+    };
+    el.onclick = async (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-x')) return chiudi();
+      if (b.dataset.ore) { stile = el.querySelector('textarea').value; ore = Number(b.dataset.ore); return ridisegna(); }
+      if (b.hasAttribute('data-prepara')) {
+        stile = el.querySelector('textarea').value.trim();
+        if (!stile) return el.querySelector('textarea').focus();
+        if (await fai({ op: 'prepara', stile, ore })) { if (f.errore && !f.fase) return ridisegna(); segui(); }
+        return;
+      }
+      if (b.dataset.taglio) { if (await fai({ op: 'togli_taglio', i: Number(b.dataset.taglio) })) { ridisegna(); toast('Niente taglio', 1500); } return; }
+      if (b.hasAttribute('data-cambia')) { stile = f?.bozza?.stile || stile; ore = f?.bozza?.ore || ore; if (await fai({ op: 'lascia' })) ridisegna(); return; }
+      if (b.hasAttribute('data-parti')) {
+        if (!(await fai({ op: 'parti' }))) return;
+        ridisegna();
+        // aspetta che parta: poi chiude, aggiorna la scheda Mix e avvisa
+        const aspetta = async () => {
+          try { f = await dj.dalpcFesta(); } catch { /* riprova */ }
+          if (!aperto) return;
+          if (f.fase === 'parte') { giro = setTimeout(aspetta, 1500); return; }
+          if (f.errore) return ridisegna();
+          s.feste = f.feste; chiudi(); disegna(); toast('Festa partita sul PC', 2500);
+        };
+        giro = setTimeout(aspetta, 1500);
+      }
+    };
+    el.innerHTML = testa('Festa') + '<div class="dp-pensa"><i></i>Chiedo al PC…</div>';
+    segui();
+  };
   const montaSuono = (slot) => {
     if (!suono) {
       const el = document.createElement('div');
@@ -2557,6 +2630,7 @@ async function showDalPC() {
       eqPannello(el.querySelector('#eq'), qui).then((p) => { if (suono) suono.eq = p; });
       el.addEventListener('click', async (ev) => {
         if (ev.target.closest('[data-dj-regole]')) { djRegole(); return; }
+        if (ev.target.closest('[data-dj-festa]')) { djFesta(); return; }
         if (!ev.target.closest('[data-dj-int]')) return;
         const acceso = !suono.d?.acceso;
         try { suono.d = await dj.dalpcSuonoImposta({ acceso }); suono.preso = Date.now(); djDisegna(); toast(acceso ? 'DJ acceso' : 'DJ spento', 2000); }
@@ -2596,6 +2670,24 @@ async function showDalPC() {
         sh.close();
         const x = scelte.find((y) => y.id === c.dataset.id);
         if (await fai({ op: 'cambia', uri: p.uri, id: x.id, nome: x.nome })) toast('Scelta tua', 2000);
+      };
+      return;
+    }
+    if (b.dataset.dpRifai) {
+      try { await dj.dalpcFestaAzione({ op: 'rifai', id: b.dataset.dpRifai }); } catch (e) { toast('Il PC non risponde: ' + e.message); return; }
+      djFesta(); return;
+    }
+    if (b.dataset.dpCancella) {
+      const f = s.feste.find((x) => x.id === b.dataset.dpCancella);
+      const sh = sheet(`<h3>Cancellare?</h3><p>«${esc(f.nome)}» si toglie da Spotify. Non si può riavere.</p>
+        <div class="row"><button class="ghost" data-no>No</button><button class="primary dp-rosso" data-si>Cancella</button></div>`);
+      sh.el.querySelector('[data-no]').onclick = sh.close;
+      sh.el.querySelector('[data-si]').onclick = async () => {
+        sh.close();
+        let r;
+        try { r = await dj.dalpcFestaAzione({ op: 'cancella', id: f.id }); } catch (e) { toast('Il PC non risponde: ' + e.message); return; }
+        if (r.errore) { toast(r.errore); return; }
+        s.feste = r.feste; disegna(); toast('Cancellata', 2000);
       };
       return;
     }

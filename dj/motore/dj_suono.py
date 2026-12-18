@@ -11,7 +11,9 @@
 - Funziona solo se la musica esce dal PC (dispositivo Spotify di tipo «Computer»).
 """
 import json
+import math
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -30,6 +32,12 @@ MODELLO = "haiku"                            # il modello più veloce di Claude:
 QUANTI = 3                                   # brani chiesti a Claude in una volta (adesso + i prossimi in coda)
 LIMITE = 8                                   # dB massimi che sceglie il DJ (l'equalizzatore arriva a ±12)
 ANTICIPO = 0.15                              # secondi prima della fine in cui si cambia il suono
+# Tagli delle feste (festa.py): il volume scende piano, la canzone salta agli ultimi secondi e l'app Spotify
+# sovrappone quella dopo con la sua dissolvenza; poi il volume risale. Il punto si allinea a fine battuta.
+DISSOLVENZA = 8                              # secondi di dissolvenza impostati nell'app Spotify del PC
+FONDO = 30                                   # dB in meno nel punto più basso della sfumatura
+CAVO = "CABLE Output (VB-Audio Virtual Cable)"   # da qui si ascolta il ritmo (non si registra né si salva)
+ASCOLTO = 6                                  # secondi di ascolto per trovare le battute
 API = "https://api.spotify.com/v1"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 
@@ -51,6 +59,7 @@ _sveglia = threading.Event()
 _log = print
 _falliti: dict[str, float] = {}               # brano → quando Claude ha sbagliato (si riprova dopo un minuto)
 _giro = [0]                                   # cresce quando cambiano le indicazioni: le risposte vecchie si buttano
+_tagliati: set[str] = set()                   # brani già tagliati in questo passaggio
 
 
 # ---------- file ----------
@@ -112,8 +121,10 @@ def _token() -> str | None:
         return nuovo["access_token"]
 
 
-def _spotify(percorso: str, tok: str):
-    req = urllib.request.Request(API + percorso, headers={"Authorization": "Bearer " + tok})
+def _spotify(percorso: str, tok: str, metodo: str = "GET", corpo=None):
+    dati = json.dumps(corpo).encode() if corpo is not None else (b"" if metodo in ("PUT", "POST") else None)
+    req = urllib.request.Request(API + percorso, data=dati, method=metodo,
+                                 headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             testo = r.read()
@@ -220,6 +231,84 @@ def mano() -> None:
             _vivo["mio"] = _vivo["adesso"]["id"]
 
 
+# ---------- tagli delle feste: fine battuta + sfumatura ----------
+def _battute() -> tuple[float, list[float]] | None:
+    """Ascolta per qualche secondo il suono che esce dal PC (cassa virtuale) e trova l'inizio delle battute.
+    Restituisce (ora del primo campione, tempi degli inizi di battuta in secondi). Niente si salva."""
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return None
+    sr = 22050
+    try:
+        r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "dshow", "-i", f"audio={CAVO}",
+                            "-t", str(ASCOLTO), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                           capture_output=True, timeout=ASCOLTO + 15, creationflags=dalpc.NASCOSTO)
+        fine = time.time()
+        import librosa
+        import numpy as np
+        y = np.frombuffer(r.stdout, dtype=np.float32)
+        if len(y) < sr * 3 or float(np.abs(y).max()) < 1e-3:
+            return None
+        forza = librosa.onset.onset_strength(y=y, sr=sr)
+        _, colpi = librosa.beat.beat_track(onset_envelope=forza, sr=sr)
+        if len(colpi) < 8:
+            return None
+        # il primo colpo della battuta è quello più forte, di solito: si sceglie il gruppo di 4 più forte
+        fase = max(range(4), key=lambda f: float(forza[colpi[f::4]].mean()))
+        tempi = librosa.frames_to_time(colpi, sr=sr)
+        return fine - len(y) / sr, [float(x) for x in tempi[fase::4]]
+    except Exception as e:
+        _log(f"DJ del suono: ritmo non trovato ({str(e)[:80]})")
+        return None
+
+
+def _rampa(da: float, a: float, secondi: float) -> None:
+    passi = max(1, int(secondi / 0.1))
+    for i in range(1, passi + 1):
+        k = i / passi
+        equalizzatore.attenua(da + (a - da) * (1 - math.cos(math.pi * k)) / 2)   # parte e arriva piano
+        time.sleep(secondi / passi)
+
+
+def _taglia(b: dict, info: dict, pos_ms: int, misurato: float, web: bool) -> None:
+    giu = max(2.0, info["sfuma"] * 0.6)                 # quanto scende il volume
+    su = max(2.0, info["sfuma"] - giu + 1)              # quanto risale, mentre parte la canzone dopo
+    punto = misurato + (info["taglio"] - pos_ms) / 1000
+    attesa = punto - giu - ASCOLTO - 8 - time.time()       # 8 s di margine: aprire l'ascolto e capire il ritmo
+    if attesa > 0:
+        time.sleep(attesa)
+    bt = _battute()
+    if bt:                                              # sposta il punto alla fine battuta più vicina
+        inizio, barre = bt
+        if len(barre) >= 2:
+            ultima, battuta = inizio + barre[-1], (barre[-1] - barre[0]) / (len(barre) - 1)
+            if 1.0 < battuta < 6.0:
+                punto = ultima + round((punto - ultima) / battuta) * battuta
+                while punto - time.time() < giu + 0.3:
+                    punto += battuta
+    with _blocco:
+        ancora = (_vivo["adesso"] or {}).get("id") == b["id"] and _vivo["suona"]
+    if not ancora:
+        return
+    time.sleep(max(0, punto - giu - time.time()))
+    try:
+        _rampa(0, FONDO, giu)
+        tok = _token()
+        if tok:
+            if web:                                     # il lettore del browser non ha la dissolvenza: si passa e basta
+                _spotify("/me/player/next", tok, "POST")
+            else:
+                _spotify(f"/me/player/seek?position_ms={max(0, b['dur'] - DISSOLVENZA * 1000 - 500)}", tok, "PUT")
+            with _blocco:
+                dopo = _vivo["dopo"][0]["id"] if _vivo["dopo"] else ""
+            if dopo:
+                _applica(dopo)
+        time.sleep(0.4)
+        _rampa(FONDO, 0, su)
+    finally:
+        equalizzatore.attenua(0)
+
+
 def _guardiano() -> None:
     ultima_coda = 0.0
     while True:
@@ -258,6 +347,16 @@ def _guardiano() -> None:
             with _blocco:
                 sul_pc, mio, applicato = _vivo["sul_pc"], _vivo["mio"], _vivo["applicato"]
                 dopo = _vivo["dopo"][0] if _vivo["dopo"] else None
+            if cambiato:
+                _tagliati.intersection_update({adesso["id"]})
+            if sul_pc and (p or {}).get("is_playing") and adesso["id"] not in _tagliati:
+                from . import festa
+                info = festa.tagli().get(adesso["id"])
+                pos = (p or {}).get("progress_ms", 0)
+                if info and info.get("taglio") and 0 < info["taglio"] - pos < (ASCOLTO + 30) * 1000:
+                    _tagliati.add(adesso["id"])
+                    web = "web player" in (disp.get("name") or "").lower()
+                    threading.Thread(target=_taglia, args=(adesso, info, pos, ora, web), daemon=True).start()
             if sul_pc and mio != adesso["id"] and applicato != adesso["id"]:
                 if not _applica(adesso["id"]):
                     _sveglia.set()
@@ -291,6 +390,9 @@ def stato() -> dict:
                 "pensa": b["id"] in v["pensa"]}
     a = info(adesso)
     if a:
+        from . import festa
+        tg = festa.tagli().get(adesso["id"]) or {}
+        a.update(taglio=tg.get("taglio"), sfuma=tg.get("sfuma"))
         a.update(pos=v.get("pos", 0) + (int((time.time() - v["misurato"]) * 1000) if v["suona"] else 0),
                  suona=v["suona"], mio=v["mio"] == adesso["id"], applicato=v["applicato"] == adesso["id"])
     return {"acceso": _acceso(), "collegato": dalpc.collegato(), "sul_pc": v["sul_pc"], "dispositivo": v["dispositivo"],
@@ -334,3 +436,12 @@ def avvia(log=print) -> None:
     _log = log
     threading.Thread(target=_guardiano, daemon=True).start()
     threading.Thread(target=_pensatore, daemon=True).start()
+    threading.Thread(target=_prepara_ritmo, daemon=True).start()
+
+
+def _prepara_ritmo() -> None:
+    """librosa ci mette qualche secondo a caricarsi: si carica subito, così il primo taglio non è in ritardo."""
+    try:
+        import librosa  # noqa: F401
+    except Exception:
+        pass
