@@ -23,6 +23,8 @@ from . import dalpc, equalizzatore
 
 STATO = dalpc.CART / "suono.json"            # {acceso}
 BRANI = dalpc.CART / "suono_brani.json"      # id brano → {v, perche, t}
+REGOLE = dalpc.CART / "suono_regole.json"    # indicazioni del proprietario: ["al rap più bassi", ...]
+MAX_REGOLE, LUNGA = 20, 150                  # quante indicazioni e quanto lunghe
 MAX_BRANI = 3000                             # quanti brani ricordare
 MODELLO = "haiku"                            # il modello più veloce di Claude: risponde in pochi secondi
 QUANTI = 3                                   # brani chiesti a Claude in una volta (adesso + i prossimi in coda)
@@ -48,6 +50,7 @@ _vivo = {"adesso": None, "dopo": [], "dispositivo": "", "sul_pc": False, "suona"
 _sveglia = threading.Event()
 _log = print
 _falliti: dict[str, float] = {}               # brano → quando Claude ha sbagliato (si riprova dopo un minuto)
+_giro = [0]                                   # cresce quando cambiano le indicazioni: le risposte vecchie si buttano
 
 
 # ---------- file ----------
@@ -56,6 +59,13 @@ def _acceso() -> bool:
         return bool(json.loads(STATO.read_text(encoding="utf-8")).get("acceso"))
     except Exception:
         return False
+
+
+def _regole() -> list[str]:
+    try:
+        return [str(x) for x in json.loads(REGOLE.read_text(encoding="utf-8"))][:MAX_REGOLE]
+    except Exception:
+        return []
 
 
 def _brani() -> dict:
@@ -134,7 +144,11 @@ def _brano(x: dict | None) -> dict | None:
 
 # ---------- Claude sceglie la regolazione ----------
 def _chiedi_claude(lista: list[dict]) -> None:
-    prompt = ISTRUZIONI + "\nCanzoni:\n" + json.dumps([{"id": b["id"], "titolo": b["t"], "artisti": b["a"]} for b in lista],
+    giro = _giro[0]
+    regole = _regole()
+    extra = ("\nIndicazioni del proprietario: valgono sempre e vincono sui tuoi gusti.\n" +
+             "\n".join("- " + r for r in regole) + "\n") if regole else ""
+    prompt = ISTRUZIONI + extra + "\nCanzoni:\n" + json.dumps([{"id": b["id"], "titolo": b["t"], "artisti": b["a"]} for b in lista],
                                                       ensure_ascii=False)
     try:
         r = subprocess.run([dalpc.CLAUDE, "-p", "--model", MODELLO, "--output-format", "json"], input=prompt,
@@ -148,6 +162,8 @@ def _chiedi_claude(lista: list[dict]) -> None:
         for b in lista:
             _falliti[b["id"]] = time.time()
         _log(f"DJ del suono: Claude non risponde ({str(e)[:80]})")
+        return
+    if giro != _giro[0]:                      # intanto le indicazioni sono cambiate: si rifà
         return
     tutti = _brani()
     lim = lambda n: max(-LIMITE, min(LIMITE, int(round(float(n or 0)))))  # noqa: E731
@@ -278,10 +294,32 @@ def stato() -> dict:
         a.update(pos=v.get("pos", 0) + (int((time.time() - v["misurato"]) * 1000) if v["suona"] else 0),
                  suona=v["suona"], mio=v["mio"] == adesso["id"], applicato=v["applicato"] == adesso["id"])
     return {"acceso": _acceso(), "collegato": dalpc.collegato(), "sul_pc": v["sul_pc"], "dispositivo": v["dispositivo"],
-            "adesso": a, "dopo": info(dopo), "applicato": v["applicato"], "errore": v["errore"]}
+            "adesso": a, "dopo": info(dopo), "applicato": v["applicato"], "errore": v["errore"], "regole": _regole()}
+
+
+def _rifai(regole: list[str]) -> None:
+    """Indicazioni cambiate: si salvano e le regolazioni già fatte si cancellano (si rifanno con quelle nuove)."""
+    tmp = REGOLE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(regole, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(REGOLE)
+    _giro[0] += 1
+    _salva_brani({})
+    _falliti.clear()
+    with _blocco:
+        _vivo["applicato"] = ""
+    _sveglia.set()
 
 
 def imposta(corpo: dict) -> dict:
+    """Dal telefono: {acceso} | {regola: testo} (aggiunge) | {togli: numero} (toglie l'indicazione)."""
+    if str(corpo.get("regola") or "").strip():
+        regole = _regole()
+        if len(regole) < MAX_REGOLE:
+            _rifai([*regole, " ".join(str(corpo["regola"]).split())[:LUNGA]])
+    if isinstance(corpo.get("togli"), int):
+        regole = _regole()
+        if 0 <= corpo["togli"] < len(regole):
+            _rifai(regole[:corpo["togli"]] + regole[corpo["togli"] + 1:])
     if "acceso" in corpo:
         STATO.write_text(json.dumps({"acceso": bool(corpo["acceso"])}), encoding="utf-8")
         with _blocco:

@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=53';
-import * as api from './api.js?v=53';
-import * as folders from './folders.js?v=53';
-import * as lib from './library.js?v=53';
-import * as crit from './criteria.js?v=53';
-import * as catalog from './catalog.js?v=53';
-import * as tags from './tags.js?v=53';
-import { ICONS } from './icons.js?v=53';
-import * as dj from './dj.js?v=53';
-import * as spesa from './spesa.js?v=53';
-import * as studio from './studio.js?v=53';
-import { elencoBrani } from './brani.js?v=53';
-import * as ordina from './ordina.js?v=53';
-import * as scopri from './scopri.js?v=53';
+import * as auth from './auth.js?v=54';
+import * as api from './api.js?v=54';
+import * as folders from './folders.js?v=54';
+import * as lib from './library.js?v=54';
+import * as crit from './criteria.js?v=54';
+import * as catalog from './catalog.js?v=54';
+import * as tags from './tags.js?v=54';
+import { ICONS } from './icons.js?v=54';
+import * as dj from './dj.js?v=54';
+import * as spesa from './spesa.js?v=54';
+import * as studio from './studio.js?v=54';
+import { elencoBrani } from './brani.js?v=54';
+import * as ordina from './ordina.js?v=54';
+import * as scopri from './scopri.js?v=54';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -2363,7 +2363,8 @@ const DP_TESTI = {
     'Le tue playlist fatte a mano non le tocca mai.'],
   aiuto_suono: ['Cambia il suono della cassa del PC.', 'Il DJ sceglie il suono di ogni canzone. Ci pensa Claude.',
     'Prepara la canzone dopo, prima che parta. Così non aspetti.', 'Una canzone già sentita è subito pronta.',
-    'Se muovi tu i cursori, vinci tu fino alla canzone dopo.', 'Funziona solo se la musica suona sul PC.'],
+    'Se muovi tu i cursori, vinci tu fino alla canzone dopo.', 'In «Indicazioni» scrivi le tue regole. Il DJ le segue sempre.',
+    'Funziona solo se la musica suona sul PC.'],
 };
 const dpQuando = (t) => {
   if (!t) return '';
@@ -2485,7 +2486,9 @@ async function showDalPC() {
     let ora = '';
     if (a) ora = !d.sul_pc ? `<span class="dp-dj-avviso">Suona su «${esc(d.dispositivo || 'altro')}»</span>`
       : a.mio ? '<span class="mia">Scelta tua · fino al brano dopo</span>' : a.pronto ? `<span>${esc(a.perche)}</span>` : djPensa(d);
+    const nr = (d.regole || []).length;
     el.innerHTML = `<div class="dp-dj-testa"><b>DJ del suono</b>
+        <button class="dp-indic" data-dj-regole>Indicazioni${nr ? ` <span class="dp-num">${nr}</span>` : ''}</button>
         <button class="dp-int" role="switch" aria-checked="${d.acceso}" aria-label="DJ del suono" data-dj-int><i></i></button></div>
       ${!d.acceso ? '' : !a ? '<p class="dp-dj-vuoto">Niente in riproduzione</p>' : `
       <div class="dp-dj-brano"><div class="dp-cop" style="--h:${hue(a.a)}">${DP_ICO.nota}</div>
@@ -2517,6 +2520,34 @@ async function showDalPC() {
     }
     djGiro = setTimeout(djChiedi, 2000);
   };
+  // «Indicazioni»: regole fisse scritte dal proprietario; cambiarle rifà le canzoni già regolate
+  const djRegole = () => {
+    const sh = sheet('<div id="dp-rg"></div>'), el = sh.el.querySelector('#dp-rg');
+    const ridisegna = () => {
+      const r = suono.d?.regole || [];
+      el.innerHTML = `<div class="dp-sh-testa"><h3>Indicazioni</h3><button class="dp-tondo" data-x aria-label="Chiudi">${DP_ICO.x}</button></div>
+        <div class="dp-regole">${r.length ? r.map((x, i) => `<div class="dp-regola"><span>${esc(x)}</span><button class="dp-x" data-togli="${i}" aria-label="Togli">${DP_ICO.x}</button></div>`).join('')
+          : '<p class="muted">Nessuna indicazione</p>'}</div>
+        <textarea class="dp-campo dp-campo-basso" maxlength="150" placeholder="Es. la sera più morbido"></textarea>
+        <div class="row"><button class="primary" data-aggiungi>Aggiungi</button></div>`;
+    };
+    const manda = async (corpo, msg) => {
+      try { suono.d = await dj.dalpcSuonoImposta(corpo); suono.preso = Date.now(); } catch (e) { toast('Il PC non risponde: ' + e.message); return; }
+      ridisegna(); djDisegna(); toast(msg, 2000);
+    };
+    el.onclick = (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-x')) return sh.close();
+      if (b.dataset.togli) return manda({ togli: Number(b.dataset.togli) }, 'Tolta: rifaccio');
+      if (b.hasAttribute('data-aggiungi')) {
+        const c = el.querySelector('textarea'), v = c.value.trim();
+        if (!v) return c.focus();
+        manda({ regola: v }, 'Aggiunta: rifaccio');
+      }
+    };
+    ridisegna();
+  };
   const montaSuono = (slot) => {
     if (!suono) {
       const el = document.createElement('div');
@@ -2525,6 +2556,7 @@ async function showDalPC() {
       suono = { el, eq: null, d: null, preso: 0 };
       eqPannello(el.querySelector('#eq'), qui).then((p) => { if (suono) suono.eq = p; });
       el.addEventListener('click', async (ev) => {
+        if (ev.target.closest('[data-dj-regole]')) { djRegole(); return; }
         if (!ev.target.closest('[data-dj-int]')) return;
         const acceso = !suono.d?.acceso;
         try { suono.d = await dj.dalpcSuonoImposta({ acceso }); suono.preso = Date.now(); djDisegna(); toast(acceso ? 'DJ acceso' : 'DJ spento', 2000); }

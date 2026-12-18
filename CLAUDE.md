@@ -74,6 +74,10 @@ L’elenco degli strumenti usati da questo progetto (AI locali, programmi, libre
   dati/dalpc/suono_brani.json, interruttore in dati/dalpc/suono.json, parte spento). Indirizzi /api/dalpc/suono;
   /api/eq e /api/eq/chiedi segnano la scelta a mano. Pagina: scheda «Suono» in showDalPC (js/app.js), pannello
   eqPannello; il vecchio indirizzo #/eq porta lì. Il token del PC lo rinnova anche il DJ, ma mai mentre lavora Node.
+  Indicazioni al DJ (risposte del 18/12/2026): regole fisse scritte a parole dal proprietario, che Claude legge ogni
+  volta che sceglie il suono; si aggiungono e si tolgono da un tasto «Indicazioni» nella scheda del DJ. Quando cambiano,
+  le regolazioni già salvate si cancellano e si rifanno con le regole nuove. Esempio approvato e costruito il 18/12/2026
+  (dati/dalpc/suono_regole.json, al massimo 20 da 150 lettere).
 - 18/12/2026: la cassa Realtek ignora Equalizer APO. Scelta del proprietario: cassa virtuale VB-Cable (gratis, offerta
   libera). Uscita predefinita di Windows = "CABLE Input" (lì lavora Equalizer APO), che con "Ascolta questo dispositivo"
   manda il suono agli Altoparlanti Realtek. Il file delle regole sta in C:\Program Files\EqualizerAPO\config\cartelle-spotify.txt
