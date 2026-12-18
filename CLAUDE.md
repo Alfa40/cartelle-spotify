@@ -25,3 +25,11 @@ L’elenco degli strumenti usati da questo progetto (AI locali, programmi, libre
   Motore: Equalizer APO installato sul PC; la web app scrive solo `dati/equalizzatore_apo.txt` (collegato con
   una riga `Include:` in config.txt). Non registra e non salva suoni; al riavvio del PC riparte com'era.
   Regolazioni pronte: Bassi al massimo, Voci meno acute, Voci più chiare, Notte, più 10 bande sotto "Avanzate".
+- 18/12/2026: "Suono del PC" più semplice. "Avanzate" diventa solo 3 cursori (Bassi, Voci, Acuti): i 10 cursori
+  si tolgono. In più una barra dove si scrive a parole l'effetto voluto: la capisce Claude sul PC (come il DJ AI),
+  il suono cambia subito, con "Annulla" e "Salva" (nome scelto dal proprietario, va tra le regolazioni pronte).
+  Effetti possibili: tono, volume e stereo (largo, stretto, mono, scambio destra/sinistra). Niente eco o riverbero.
+  Prima un esempio con dati finti da approvare (artifact "Suono del PC – esempio"), poi la versione vera.
+  Esempio approvato il 18/12/2026. Volume, stereo e "Ritocco fine" (correzioni strette che mette solo Claude)
+  si vedono come etichette sotto i cursori, con "Togli"; non hanno comandi a mano. Codice: dj/motore/equalizzatore.py
+  (regole in testa al file), schermata showEq in js/app.js, richiesta a Claude su /api/eq/chiedi.

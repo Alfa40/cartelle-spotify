@@ -814,11 +814,43 @@ body:has(#ord-barra:not([hidden])) #ord-corpo { padding-bottom: 96px; }
 body:has(#sc-barra:not([hidden])) #sc-ris { margin-bottom: 96px; }
 
 /* Suono del PC (equalizzatore) */
-.eq-bande { display: grid; gap: 0; margin: 4px 0 8px; }
-.eq-banda { display: grid; grid-template-columns: 3.2em 1fr 3em; align-items: center; gap: 10px; min-height: 48px; margin: 0; font-size: 1rem; }
+.eq-titolo { display: flex; align-items: center; gap: 8px; }
+.eq-titolo svg { width: 26px; height: 26px; color: var(--accent-deep); flex: none; }
+@media (prefers-color-scheme: dark) { .eq-titolo svg { color: var(--accent); } }
 .eq-interr { min-height: 48px; padding: 8px 18px; font-weight: 900; background: var(--surface-2); color: var(--text, inherit); box-shadow: var(--press); flex-shrink: 0; }
 .eq-interr.on { background: var(--accent); color: var(--accent-ink); box-shadow: 0 3px 0 var(--accent-deep); }
 .eq-interr:active { transform: translateY(2px) scale(.97); }
-.eq-banda span { color: var(--muted, #776); font-variant-numeric: tabular-nums; }
-.eq-banda b { text-align: right; font-variant-numeric: tabular-nums; }
-.eq-banda input[type=range] { width: 100%; height: 40px; accent-color: var(--accent, #14b5a5); touch-action: none; }
+.chip.eq-mio { border-style: dashed; }
+.eq-elimina { min-height: 44px; margin-top: 4px; color: var(--muted); }
+.eq-chiedi { display: flex; gap: 8px; align-items: center; margin: 16px 0 0; padding: 6px; background: var(--surface-2); border: 2px solid var(--line); border-radius: var(--r-md); }
+.eq-chiedi:focus-within { border-color: var(--accent); }
+.eq-chiedi input { flex: 1; min-width: 0; margin: 0; border: 0; background: none; box-shadow: none; font-size: 16px; padding: 8px 10px; }
+.eq-chiedi input:focus { outline: none; box-shadow: none; }
+.eq-go { width: 48px; height: 48px; min-height: 48px; padding: 0; margin: 0; flex: none; display: grid; place-items: center; border-radius: 14px; background: var(--accent); color: var(--accent-ink); box-shadow: 0 3px 0 var(--accent-deep); }
+.eq-go svg { width: 22px; height: 22px; }
+.eq-go:disabled { opacity: .5; }
+.eq-go:active { transform: translateY(2px) scale(.96); }
+.eq-pensa { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--muted); font-weight: 700; }
+.eq-punti i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--accent); animation: eq-bob 1s infinite; }
+.eq-punti i:nth-child(2) { animation-delay: .15s; } .eq-punti i:nth-child(3) { animation-delay: .3s; }
+@keyframes eq-bob { 0%, 100% { transform: translateY(0); opacity: .5; } 50% { transform: translateY(-5px); opacity: 1; } }
+.eq-risposta { margin-top: 12px; padding: 12px 14px; background: var(--accent-soft); border-radius: var(--r-md); animation: eq-in .35s var(--ease); }
+.eq-risposta p { margin: 0 0 4px; font-weight: 700; }
+.eq-risposta .row { margin-top: 6px; }
+.eq-risposta .row button { flex: 1; min-height: 48px; margin-top: 4px; }
+@keyframes eq-in { from { opacity: 0; transform: translateY(6px); } }
+.eq-tag { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; align-items: center; }
+.eq-tag span { font-size: .82rem; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: var(--surface); }
+.eq-extra span { background: var(--surface-2); }
+.eq-extra .chip { min-height: 40px; }
+.eq-sotto { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+.eq-sotto .link { min-height: 44px; }
+.eq-aiuto { width: 48px; height: 48px; min-height: 48px; padding: 0; border-radius: 50%; background: var(--surface-2); color: var(--muted); font-weight: 900; font-size: 1.1rem; }
+.eq-aiuto-lista { margin: 0 0 8px; padding-left: 20px; } .eq-aiuto-lista li { margin: 4px 0; }
+.eq-cursori { display: grid; gap: 6px; margin: 4px 0 8px; }
+.eq-cursore { display: grid; grid-template-columns: 26px 3.6em 1fr 2.6em; align-items: center; gap: 8px; min-height: 52px; margin: 0; font-size: 1rem; font-weight: 800; }
+.eq-cursore svg { width: 24px; height: 24px; color: var(--accent-deep); }
+@media (prefers-color-scheme: dark) { .eq-cursore svg { color: var(--accent); } }
+.eq-cursore b { text-align: right; font-variant-numeric: tabular-nums; }
+.eq-cursore input[type=range] { width: 100%; height: 40px; margin: 0; accent-color: var(--accent, #14b5a5); touch-action: none; }
+@media (prefers-reduced-motion: reduce) { .eq-punti i, .eq-risposta { animation: none; } }

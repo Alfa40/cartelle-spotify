@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=50';
-import * as api from './api.js?v=50';
-import * as folders from './folders.js?v=50';
-import * as lib from './library.js?v=50';
-import * as crit from './criteria.js?v=50';
-import * as catalog from './catalog.js?v=50';
-import * as tags from './tags.js?v=50';
-import { ICONS } from './icons.js?v=50';
-import * as dj from './dj.js?v=50';
-import * as spesa from './spesa.js?v=50';
-import * as studio from './studio.js?v=50';
-import { elencoBrani } from './brani.js?v=50';
-import * as ordina from './ordina.js?v=50';
-import * as scopri from './scopri.js?v=50';
+import * as auth from './auth.js?v=51';
+import * as api from './api.js?v=51';
+import * as folders from './folders.js?v=51';
+import * as lib from './library.js?v=51';
+import * as crit from './criteria.js?v=51';
+import * as catalog from './catalog.js?v=51';
+import * as tags from './tags.js?v=51';
+import { ICONS } from './icons.js?v=51';
+import * as dj from './dj.js?v=51';
+import * as spesa from './spesa.js?v=51';
+import * as studio from './studio.js?v=51';
+import { elencoBrani } from './brani.js?v=51';
+import * as ordina from './ordina.js?v=51';
+import * as scopri from './scopri.js?v=51';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -1144,7 +1144,7 @@ async function showRemix() {
     <section class="card">
       <h3>Altro</h3>
       <div class="row">
-        <button class="small" onclick="location.hash='#/eq'">🎚️ Suono del PC</button>
+        <button class="small" onclick="location.hash='#/eq'">Suono del PC</button>
         <button class="small" onclick="location.hash='#/spesa'">🛒 Lista della spesa</button>
         <button class="small" onclick="location.hash='#/catalogo'">🔎 Cosa è in vendita</button>
         <button class="small" id="dj-forget">Scollega</button>
@@ -2209,6 +2209,16 @@ async function showScopri(fonte) {
 
 // ---------- Suono del PC (equalizzatore) ----------
 // Cambia il suono che esce dalla cassa del PC, mentre esce (motore: Equalizer APO sul PC). Non salva suoni.
+// 3 cursori (Bassi, Voci, Acuti) + una barra dove si scrive a parole cosa si vuole: ci pensa Claude sul PC.
+const EQ_ICO = {
+  titolo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="14" r="2.4" fill="currentColor"/><circle cx="12" cy="8" r="2.4" fill="currentColor"/><circle cx="19" cy="16" r="2.4" fill="currentColor"/></svg>',
+  go: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg>',
+  bassi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>',
+  voci: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
+  acuti: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 5.6L20 9.5l-4.3 3.9L17 19l-5-3-5 3 1.3-5.6L4 9.5l5.6-.9z"/></svg>',
+};
+const EQ_CURS = [['bassi', 'Bassi'], ['voci', 'Voci'], ['acuti', 'Acuti']];
+
 async function showEq() {
   btnLogout.hidden = false;
   const here = location.hash;
@@ -2219,41 +2229,107 @@ async function showEq() {
   let s;
   try { s = await dj.eqStato(); } catch (e) { box.innerHTML = `<p class="error">Il PC non risponde: ${esc(e.message)}</p>`; return; }
   if (location.hash !== here) return;
-  let avanzate = sessionStorage.getItem('sp_eq_avanzate') === '1', timer = null;
-  const fr = (f) => (f >= 1000 ? `${f / 1000}K` : String(f));
+  let avanzate = sessionStorage.getItem('sp_eq_avanzate') !== '0', timer = null;
+  let fase = '', risposta = null, testo = '';             // fase: '' | 'pensa' | 'fatto'
   const segno = (g) => (g > 0 ? '+' : '') + g;
+  const extra = () => [
+    ...(s.volume ? [`Volume ${segno(s.volume)}`] : []),
+    ...(s.stereo !== 'normale' ? [s.nomi_stereo[s.stereo]] : []),
+    ...(s.ritocchi.length ? ['Ritocco fine'] : []),
+  ];
+  const mio = () => s.pronte.find((p) => p.mio && p.id === s.preset);
   const disegna = () => {
-    if (s.collegato === 'manca') { box.innerHTML = '<h2>🎚️ Suono del PC</h2><p>Sul PC manca ancora il motore (Equalizer APO).</p>'; return; }
-    if (s.collegato === 'permesso') { box.innerHTML = '<h2>🎚️ Suono del PC</h2><p>Sul PC serve ancora un permesso di Windows.</p>'; return; }
-    box.innerHTML = `<div class="card-head"><h2>🎚️ Suono del PC</h2>
-        <button class="eq-interr ${s.acceso ? 'on' : ''}" data-eq-acceso>${s.acceso ? '● Acceso' : '○ Spento'}</button></div>
-      <div class="chips">${s.pronte.map((p) => `<button class="chip ${s.acceso && s.preset === p.id ? 'on' : ''}" data-eq-p="${p.id}">${esc(p.nome)}</button>`).join('')}
+    if (s.collegato === 'manca') { box.innerHTML = '<h2>Suono del PC</h2><p>Sul PC manca ancora il motore (Equalizer APO).</p>'; return; }
+    if (s.collegato === 'permesso') { box.innerHTML = '<h2>Suono del PC</h2><p>Sul PC serve ancora un permesso di Windows.</p>'; return; }
+    const ex = extra(), m = mio();
+    box.innerHTML = `<div class="card-head"><h2 class="eq-titolo">${EQ_ICO.titolo} Suono del PC</h2>
+        <button class="eq-interr ${s.acceso ? 'on' : ''}" data-eq-acceso>${s.acceso ? 'Acceso' : 'Spento'}</button></div>
+      <div class="chips">${s.pronte.map((p) => `<button class="chip ${p.mio ? 'eq-mio' : ''} ${s.acceso && s.preset === p.id ? 'on' : ''}" data-eq-p="${esc(p.id)}">${esc(p.nome)}</button>`).join('')}
         ${s.acceso && !s.preset ? '<button class="chip on">Su misura</button>' : ''}</div>
-      <button class="link" data-eq-av>${avanzate ? '▾' : '▸'} Avanzate</button>
-      ${avanzate ? `<div class="eq-bande">${s.frequenze.map((f, i) => `<label class="eq-banda"><span>${fr(f)}</span>
-        <input type="range" min="${s.min}" max="${s.max}" step="0.5" value="${s.bande[i]}" data-eq-b="${i}">
-        <b>${segno(s.bande[i])}</b></label>`).join('')}</div>
-        <button class="small ghost" data-eq-zero>Tutto a zero</button>` : ''}`;
+      ${m && s.acceso ? `<button class="link eq-elimina" data-eq-elimina>Elimina «${esc(m.nome)}»</button>` : ''}
+      <form class="eq-chiedi" data-eq-form><input id="eq-testo" placeholder="Che suono vuoi?" value="${esc(testo)}" maxlength="300" enterkeyhint="send" autocomplete="off">
+        <button class="eq-go" aria-label="Chiedi a Claude" ${fase === 'pensa' ? 'disabled' : ''}>${EQ_ICO.go}</button></form>
+      ${fase === 'pensa' ? '<div class="eq-pensa"><span class="eq-punti"><i></i><i></i><i></i></span> Claude ci pensa…</div>' : ''}
+      ${fase === 'fatto' ? `<div class="eq-risposta"><p>${esc(risposta.frase)}</p>
+        ${risposta.niente ? '<div class="row"><button class="ghost" data-eq-ok>Ok</button></div>'
+          : `<div class="eq-tag">${EQ_CURS.map(([k, n]) => `<span>${n} ${segno(s.v[k])}</span>`).join('')}${ex.map((t) => `<span>${esc(t)}</span>`).join('')}</div>
+            <div class="row"><button class="ghost" data-eq-annulla>Annulla</button><button class="primary" data-eq-salva>Salva</button></div>`}</div>` : ''}
+      <div class="eq-sotto"><button class="link" data-eq-av>${avanzate ? '▾' : '▸'} Avanzate</button><button class="eq-aiuto" data-eq-aiuto aria-label="Come funziona">?</button></div>
+      ${avanzate ? `<div class="eq-cursori">${EQ_CURS.map(([k, n]) => `<label class="eq-cursore">${EQ_ICO[k]}<span>${n}</span>
+          <input type="range" min="${s.min}" max="${s.max}" step="1" value="${s.v[k]}" data-eq-c="${k}"><b>${segno(s.v[k])}</b></label>`).join('')}</div>
+        ${ex.length ? `<div class="eq-tag eq-extra">${ex.map((t) => `<span>${esc(t)}</span>`).join('')}<button class="chip" data-eq-normale>Togli</button></div>` : ''}` : ''}`;
   };
-  const manda = async (corpo, ridisegna = true) => {        // mentre trascini una banda non si ridisegna (il dito non perde il cursore)
+  // i cursori scorrono fino al valore nuovo (dopo una risposta di Claude o una regolazione pronta)
+  const anima = (da) => {
+    const t0 = performance.now();
+    const passo = (t) => {
+      const k = Math.min(1, (t - t0) / 600), e = 1 - (1 - k) ** 3;
+      for (const [c] of EQ_CURS) {
+        const r = box.querySelector(`[data-eq-c="${c}"]`); if (!r) continue;
+        const val = Math.round(da[c] + (s.v[c] - da[c]) * e);
+        r.value = val; r.nextElementSibling.textContent = segno(val);
+      }
+      if (k < 1 && location.hash === here) requestAnimationFrame(passo);
+    };
+    requestAnimationFrame(passo);
+  };
+  const manda = async (corpo, ridisegna = true) => {        // mentre trascini un cursore non si ridisegna (il dito non perde il cursore)
     try { const n = await dj.eqImposta(corpo); if (ridisegna) s = n; } catch (e) { toast(`Non riesco: ${e.message}`); }
     if (ridisegna && location.hash === here) disegna();
   };
+  const chiedi = async () => {
+    testo = (box.querySelector('#eq-testo')?.value || '').trim();
+    if (!testo || fase === 'pensa') return;
+    fase = 'pensa'; disegna();
+    const da = { ...s.v };
+    try { risposta = await dj.eqChiedi(testo); } catch (e) { risposta = { niente: true, frase: `Il PC non risponde: ${e.message}` }; }
+    if (location.hash !== here) return;
+    if (risposta.stato) s = risposta.stato;
+    fase = 'fatto'; avanzate = true; disegna();
+    if (!risposta.niente) anima(da);
+  };
   disegna();
-  box.onclick = (ev) => {
-    const b = ev.target.closest('[data-eq-acceso],[data-eq-p],[data-eq-av],[data-eq-zero]'); if (!b) return;
-    if (b.dataset.eqP) { s.preset = b.dataset.eqP; s.acceso = true; disegna(); manda({ preset: b.dataset.eqP }); }
-    else if ('eqAcceso' in b.dataset) { s.acceso = !s.acceso; disegna(); manda({ acceso: s.acceso }); }
+  box.onsubmit = (ev) => { ev.preventDefault(); chiedi(); };
+  box.onclick = async (ev) => {
+    const b = ev.target.closest('[data-eq-acceso],[data-eq-p],[data-eq-av],[data-eq-annulla],[data-eq-salva],[data-eq-ok],[data-eq-normale],[data-eq-elimina],[data-eq-aiuto]');
+    if (!b) return;
+    if (b.dataset.eqP) {
+      const p = s.pronte.find((x) => x.id === b.dataset.eqP), da = { ...s.v };
+      Object.assign(s, { preset: p.id, acceso: true, v: { ...p.v }, volume: p.volume, stereo: p.stereo, ritocchi: p.ritocchi });
+      fase = ''; testo = ''; disegna(); anima(da); manda({ preset: p.id }, false);
+    } else if ('eqAcceso' in b.dataset) { s.acceso = !s.acceso; disegna(); manda({ acceso: s.acceso }); }
     else if ('eqAv' in b.dataset) { avanzate = !avanzate; sessionStorage.setItem('sp_eq_avanzate', avanzate ? '1' : '0'); disegna(); }
-    else if ('eqZero' in b.dataset) { s.bande = s.bande.map(() => 0); disegna(); manda({ bande: s.bande }); }
+    else if ('eqAnnulla' in b.dataset) {
+      const da = { ...s.v }; fase = ''; testo = '';
+      Object.assign(s, risposta.prima, { preset: risposta.prima_preset }); disegna(); anima(da);
+      await manda({ regolazione: risposta.prima, preset: risposta.prima_preset }); toast('Tornato come prima', 2000);
+    } else if ('eqOk' in b.dataset) { fase = ''; testo = ''; disegna(); }
+    else if ('eqSalva' in b.dataset) {
+      const nome = await askName('Nome della regolazione', testo.slice(0, 24));
+      if (!nome) return;
+      fase = ''; testo = ''; await manda({ salva: nome.slice(0, 24) }); toast('Salvata', 2000);
+    } else if ('eqNormale' in b.dataset) { Object.assign(s, { volume: 0, stereo: 'normale', ritocchi: [], preset: '' }); disegna(); manda({ normale: true }); }
+    else if ('eqElimina' in b.dataset) {
+      const m = mio(); if (!m) return;
+      await manda({ elimina: m.id });
+      annullabile(`Eliminata «${m.nome}»`, async () => {        // la rimette com'era, con lo stesso nome
+        await manda({ regolazione: m, preset: '' }); await manda({ salva: m.nome });
+      });
+    } else if ('eqAiuto' in b.dataset) {
+      const f = sheet(`<h3>Come funziona</h3><ul class="eq-aiuto-lista"><li>Cambia il suono della cassa del PC.</li>
+        <li>Tocca una regolazione pronta.</li><li>Oppure scrivi che suono vuoi: ci pensa Claude.</li>
+        <li>Annulla torna come prima. Salva la tiene tra quelle pronte.</li><li>Eco e riverbero non si possono fare.</li></ul>
+        <div class="row"><button class="primary" data-x>Ok</button></div>`);
+      f.el.querySelector('[data-x]').onclick = f.close;
+    }
   };
   box.oninput = (ev) => {
-    const r = ev.target.closest('[data-eq-b]'); if (!r) return;
-    s.bande[Number(r.dataset.eqB)] = Number(r.value); s.preset = ''; s.acceso = true;
+    const r = ev.target.closest('[data-eq-c]'); if (!r) return;
+    s.v[r.dataset.eqC] = Number(r.value); s.preset = ''; s.acceso = true;
     r.nextElementSibling.textContent = segno(Number(r.value));
-    clearTimeout(timer); timer = setTimeout(() => manda({ bande: s.bande }, false), 250);   // il suono cambia mentre trascini
+    clearTimeout(timer); timer = setTimeout(() => manda({ v: s.v }, false), 250);   // il suono cambia mentre trascini
   };
-  box.onchange = (ev) => { if (ev.target.closest('[data-eq-b]')) disegna(); };
+  box.onchange = (ev) => { if (ev.target.closest('[data-eq-c]')) { if (fase === 'fatto') fase = ''; disegna(); } };
 }
 
 function route() {

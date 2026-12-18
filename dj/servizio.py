@@ -672,6 +672,9 @@ class Gestore(BaseHTTPRequestHandler):
         if p == "/api/eq":
             from motore import equalizzatore
             return self._json(equalizzatore.imposta(corpo))
+        if p == "/api/eq/chiedi":
+            from motore import equalizzatore
+            return self._json(equalizzatore.chiedi(str(corpo.get("testo", ""))))
         if p == "/api/scopri":
             from motore import scopri
             return self._json({"id": scopri.avvia(corpo, log=log)})

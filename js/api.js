@@ -1,5 +1,5 @@
 // Chiamate alla Web API di Spotify, con rinnovo automatico dell'accesso e attesa sui limiti.
-import { getAccessToken, refresh } from './auth.js?v=50';
+import { getAccessToken, refresh } from './auth.js?v=51';
 
 const BASE = 'https://api.spotify.com/v1';
 

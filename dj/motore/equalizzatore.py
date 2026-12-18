@@ -3,9 +3,15 @@
 Il "motore" è Equalizer APO (gratis, si installa una volta). Lui legge un file di regole e lo applica subito
 appena cambia. Qui si scrive quel file (dati/equalizzatore_apo.txt, collegato a config.txt di Equalizer APO
 con una riga "Include:") e si ricorda l'ultima regolazione (dati/equalizzatore.json): al riavvio del PC
-il suono riparte com'era. "Spento" = file vuoto = suono normale.
+il suono riparte com'era. "Spento" = file senza regole = suono normale.
+
+Una regolazione = 3 cursori (bassi, voci, acuti) + volume + stereo + "ritocchi" fini (li mette solo Claude).
 """
 import json
+import re
+import subprocess
+import sys
+import time
 import winreg
 from pathlib import Path
 
@@ -13,16 +19,37 @@ from .percorsi import DATI
 
 STATO = DATI / "equalizzatore.json"
 REGOLE = DATI / "equalizzatore_apo.txt"
-FREQ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 MIN_DB, MAX_DB = -12, 12
+VOL_MIN, VOL_MAX = -20, 6
+CURSORI = ("bassi", "voci", "acuti")
 
-# Regolazioni pronte (dB per ognuna delle 10 bande). I ritocchi si fanno qui.
-PRONTE = {
-    "bassi": {"nome": "Bassi al massimo", "bande": [10, 10, 7, 2, 0, 0, 0, 0, 1, 1]},
-    "voci_meno_acute": {"nome": "Voci meno acute", "bande": [0, 0, 0, 0, 0, -1, -3, -6, -5, -2]},
-    "voci_chiare": {"nome": "Voci più chiare", "bande": [-2, -2, -2, -2, 0, 2, 4, 3, 1, 0]},
-    "notte": {"nome": "Notte", "bande": [-8, -6, -3, -1, 0, 0, 0, -1, -2, -3]},
+# Dove agisce ogni cursore (i ritocchi si fanno qui).
+FILTRO = {
+    "bassi": "LS Fc 110 Hz",            # tutto sotto ~110 Hz
+    "voci": "PK Fc 2000 Hz",             # la zona della voce, larga (Q sotto)
+    "acuti": "HS Fc 6000 Hz",           # tutto sopra ~6000 Hz
 }
+# Stereo: come si mescolano i due canali (Copy di Equalizer APO).
+STEREO = {
+    "normale": None,
+    "largo": "Copy: L=1.3*L+-0.3*R R=1.3*R+-0.3*L",
+    "stretto": "Copy: L=0.7*L+0.3*R R=0.7*R+0.3*L",
+    "mono": "Copy: L=0.5*L+0.5*R R=0.5*L+0.5*R",
+    "scambia": "Copy: L=R R=L",
+}
+NOMI_STEREO = {"normale": "Normale", "largo": "Stereo largo", "stretto": "Stereo stretto", "mono": "Mono",
+               "scambia": "Destra ↔ sinistra"}
+
+# Regolazioni pronte. I ritocchi si fanno qui.
+PRONTE = {
+    "bassi": {"nome": "Bassi al massimo", "v": {"bassi": 10, "voci": 0, "acuti": 1}},
+    "voci_meno_acute": {"nome": "Voci meno acute", "v": {"bassi": 0, "voci": -2, "acuti": -5}},
+    "voci_chiare": {"nome": "Voci più chiare", "v": {"bassi": -2, "voci": 4, "acuti": 1}},
+    "notte": {"nome": "Notte", "v": {"bassi": -7, "voci": 0, "acuti": -2}},
+}
+
+NASCOSTO = 0x08000000 if sys.platform == "win32" else 0
+CLAUDE = str(Path.home() / ".local" / "bin" / ("claude.exe" if sys.platform == "win32" else "claude"))
 
 
 def _cartella_apo() -> Path | None:
@@ -38,25 +65,59 @@ def _riga_include() -> str:
     return f"Include: {REGOLE}"
 
 
+def _num(x, lo, hi, d=0.0) -> float:
+    try:
+        return max(lo, min(hi, round(float(x) * 2) / 2))
+    except (TypeError, ValueError):
+        return d
+
+
+def _pulisci(r: dict) -> dict:
+    """Una regolazione con valori sicuri (anche se arriva dal telefono o da Claude)."""
+    v = r.get("v") if isinstance(r.get("v"), dict) else {}
+    rit = []
+    for x in (r.get("ritocchi") or [])[:4]:
+        if isinstance(x, dict):
+            f = _num(x.get("hz"), 20, 20000, 0)
+            g = _num(x.get("db"), -8, 8, 0)
+            if f and g:
+                rit.append({"hz": int(f), "db": g, "q": _num(x.get("q", 1.4), 0.3, 4, 1.4)})
+    return {"v": {k: _num(v.get(k, 0), MIN_DB, MAX_DB) for k in CURSORI},
+            "volume": _num(r.get("volume", 0), VOL_MIN, VOL_MAX),
+            "stereo": r.get("stereo") if r.get("stereo") in STEREO else "normale",
+            "ritocchi": rit}
+
+
 def _leggi_stato() -> dict:
     try:
         d = json.loads(STATO.read_text(encoding="utf-8"))
     except Exception:
         d = {}
-    b = d.get("bande") if isinstance(d.get("bande"), list) and len(d.get("bande")) == len(FREQ) else [0] * len(FREQ)
-    return {"acceso": bool(d.get("acceso")), "preset": d.get("preset") or "", "bande": [float(x) for x in b]}
+    mie = [{"id": str(m["id"]), "nome": str(m.get("nome", ""))[:24], **_pulisci(m)}
+           for m in (d.get("mie") or []) if isinstance(m, dict) and m.get("id")]
+    return {"acceso": bool(d.get("acceso")), "preset": d.get("preset") or "", **_pulisci(d), "mie": mie}
+
+
+def _salva_stato(s: dict) -> None:
+    STATO.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+    _scrivi_regole(s)
 
 
 def _scrivi_regole(s: dict) -> None:
     if not s["acceso"]:
         REGOLE.write_text("# Equalizzatore spento: suono normale\n", encoding="utf-8")
         return
-    b = s["bande"]
-    # il volume generale scende quanto la banda più alta: così i bassi al massimo non gracchiano (niente distorsione)
-    pre = -max(0.0, max(b)) - 0.5
-    REGOLE.write_text("# Scritto dalla web app (Equalizzatore del PC)\n"
-                      f"Preamp: {pre:.1f} dB\n"
-                      "GraphicEQ: " + "; ".join(f"{f} {g:.1f}" for f, g in zip(FREQ, b)) + "\n", encoding="utf-8")
+    v = s["v"]
+    # il volume generale scende quanto la spinta più alta: così i bassi al massimo non gracchiano (niente distorsione)
+    spinta = max([0.0, *v.values(), *(x["db"] for x in s["ritocchi"])])
+    if s["stereo"] == "largo":
+        spinta += 2.5
+    righe = ["# Scritto dalla web app (Suono del PC)", f"Preamp: {s['volume'] - spinta - 0.5:.1f} dB"]
+    righe += [f"Filter: ON {FILTRO[k]} Gain {v[k]:.1f} dB" + (" Q 0.7" if k == "voci" else "") for k in CURSORI if v[k]]
+    righe += [f"Filter: ON PK Fc {x['hz']} Hz Gain {x['db']:.1f} dB Q {x['q']:.2f}" for x in s["ritocchi"]]
+    if STEREO[s["stereo"]]:
+        righe.append(STEREO[s["stereo"]])
+    REGOLE.write_text("\n".join(righe) + "\n", encoding="utf-8")
 
 
 def collega() -> str:
@@ -80,18 +141,83 @@ def collega() -> str:
 
 def stato() -> dict:
     s = _leggi_stato()
-    return {**s, "collegato": collega(), "frequenze": FREQ, "min": MIN_DB, "max": MAX_DB,
-            "pronte": [{"id": k, **v} for k, v in PRONTE.items()]}
+    pronte = [{"id": k, "nome": p["nome"], **_pulisci(p)} for k, p in PRONTE.items()]
+    return {**s, "collegato": collega(), "min": MIN_DB, "max": MAX_DB, "nomi_stereo": NOMI_STEREO,
+            "pronte": pronte + [{**m, "mio": True} for m in s["mie"]]}
 
 
 def imposta(corpo: dict) -> dict:
+    """Dal telefono: {acceso} | {preset} | {v: {bassi, voci, acuti}} | {regolazione: {...}, preset} (Annulla)
+    | {salva: nome} | {elimina: id} | {normale: true} (toglie volume, stereo e ritocchi)."""
     s = _leggi_stato()
+    tutte = {k: {**_pulisci(p)} for k, p in PRONTE.items()} | {m["id"]: _pulisci(m) for m in s["mie"]}
     if "acceso" in corpo:
         s["acceso"] = bool(corpo["acceso"])
-    if corpo.get("preset") in PRONTE:
-        s.update(preset=corpo["preset"], bande=[float(x) for x in PRONTE[corpo["preset"]]["bande"]], acceso=True)
-    elif isinstance(corpo.get("bande"), list) and len(corpo["bande"]) == len(FREQ):
-        s.update(preset="", bande=[max(MIN_DB, min(MAX_DB, round(float(x) * 2) / 2)) for x in corpo["bande"]], acceso=True)
-    STATO.write_text(json.dumps(s), encoding="utf-8")
-    _scrivi_regole(s)
+    if corpo.get("preset") in tutte and "regolazione" not in corpo:
+        s.update(tutte[corpo["preset"]], preset=corpo["preset"], acceso=True)
+    elif isinstance(corpo.get("regolazione"), dict):          # Annulla: torna esattamente a prima
+        s.update(_pulisci(corpo["regolazione"]), preset=str(corpo.get("preset") or ""))
+        if "acceso" in corpo["regolazione"]:
+            s["acceso"] = bool(corpo["regolazione"]["acceso"])
+    elif isinstance(corpo.get("v"), dict):
+        s["v"] = _pulisci({"v": corpo["v"]})["v"]
+        s.update(preset="", acceso=True)
+    if corpo.get("normale"):
+        s.update(volume=0.0, stereo="normale", ritocchi=[], preset="")
+    if corpo.get("salva"):
+        nome = str(corpo["salva"]).strip()[:24] or "La mia"
+        mid = "mio" + str(int(time.time() * 1000))
+        s["mie"].append({"id": mid, "nome": nome, **_pulisci(s)})
+        s["preset"] = mid
+    if corpo.get("elimina"):
+        s["mie"] = [m for m in s["mie"] if m["id"] != corpo["elimina"]]
+        if s["preset"] == corpo["elimina"]:
+            s["preset"] = ""
+    _salva_stato(s)
     return stato()
+
+
+ISTRUZIONI = """Regoli l'equalizzatore della cassa di un PC (Equalizer APO). L'utente scrive a parole che suono vuole.
+Ti do la regolazione attuale. Rispondi SOLO con un oggetto JSON, senza altro testo, così:
+{"regolazione": {"v": {"bassi": dB, "voci": dB, "acuti": dB}, "volume": dB, "stereo": "...", "ritocchi": [...]},
+ "frase": "una o due frasi semplici in italiano, per un principiante, su cosa hai cambiato"}
+
+Cosa puoi usare:
+- "v": tre cursori da -12 a +12 dB. bassi = tutto sotto ~110 Hz; voci = zona larga intorno a 2000 Hz;
+  acuti = tutto sopra ~6000 Hz.
+- "volume": volume generale da -20 a +6 dB (0 = normale). Il programma abbassa già da solo il volume quanto serve
+  per non far gracchiare il suono: non compensare tu.
+- "stereo": "normale" | "largo" | "stretto" | "mono" | "scambia" (destra e sinistra invertite).
+- "ritocchi": al massimo 4 correzioni fini, ognuna {"hz": frequenza, "db": da -8 a +8, "q": larghezza 0.3-4
+  (alto = stretto)}. Per esempio il rimbombo sta tra 150 e 300 Hz, il suono "nasale" o "di scatola" tra 400 e 1000 Hz,
+  il fastidio delle "s" tra 5000 e 8000 Hz. Usa i ritocchi solo se servono davvero.
+Parti dalla regolazione attuale se l'utente chiede un cambiamento ("più", "meno"); ricomincia da zero se descrive
+un suono nuovo. Non si possono fare eco, riverbero, effetto stanza, autotune o altri effetti che non sono qui:
+in quel caso lascia la regolazione com'è (metti "regolazione": null) e dillo nella frase, proponendo cosa si può fare.
+"""
+
+
+def chiedi(testo: str) -> dict:
+    """Claude legge la frase, la regolazione nuova si applica subito. Restituisce lo stato, la frase e
+    la regolazione di prima (per Annulla)."""
+    s = _leggi_stato()
+    prima = {"acceso": s["acceso"], "v": s["v"], "volume": s["volume"], "stereo": s["stereo"], "ritocchi": s["ritocchi"]}
+    attuale = prima if s["acceso"] else {"v": {k: 0 for k in CURSORI}, "volume": 0, "stereo": "normale", "ritocchi": []}
+    prompt = ISTRUZIONI + "\nRegolazione attuale:\n" + json.dumps(attuale, ensure_ascii=False) + \
+        "\n\nRichiesta dell'utente: " + testo[:300]
+    try:
+        r = subprocess.run([CLAUDE, "-p", "--output-format", "json"], input=prompt, capture_output=True, text=True,
+                           encoding="utf-8", timeout=120, cwd=str(DATI), creationflags=NASCOSTO)
+        risposta = json.loads(re.search(r"\{.*\}", json.loads(r.stdout).get("result", ""), re.S).group(0))
+    except Exception as e:
+        return {"stato": stato(), "frase": f"Claude non ha risposto ({str(e)[:60]}). Il suono è rimasto com'era.",
+                "niente": True, "prima_preset": s["preset"], "prima": prima}
+    frase = str(risposta.get("frase") or "")[:400]
+    reg = risposta.get("regolazione")
+    if not isinstance(reg, dict):
+        return {"stato": stato(), "frase": frase or "Questo non si può fare.", "niente": True,
+                "prima_preset": s["preset"], "prima": prima}
+    prima_preset = s["preset"]
+    s.update(_pulisci(reg), acceso=True, preset="")
+    _salva_stato(s)
+    return {"stato": stato(), "frase": frase, "niente": False, "prima_preset": prima_preset, "prima": prima}
