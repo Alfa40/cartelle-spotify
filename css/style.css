@@ -965,8 +965,22 @@ body:has(#sc-barra:not([hidden])) #sc-ris { margin-bottom: 96px; }
 .dp-dj-tempo .dp-barra { flex: 1; margin: 0; height: 6px; }
 .dp-dj-tempo .dp-barra i { transition: width .5s linear; }
 .dp-dj-sep { height: 2px; background: var(--surface-2); border-radius: 2px; margin-top: 10px; }
-@media (prefers-reduced-motion: reduce) { .dp-riga, .dp-risposta, .dp-pensa i { animation: none; } }
+/* curva del DJ: 10 zone del suono */
+.dp-curva { margin-top: 10px; background: var(--surface-2); border-radius: 18px; padding: 8px 8px 6px; }
+.dp-curva svg { display: block; width: 100%; height: auto; }
+.dp-curva .zero { stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 4; }
+.dp-curva .area { fill: var(--accent); opacity: .16; }
+.dp-curva .linea { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.dp-curva .pt { fill: var(--surface); stroke: var(--accent); stroke-width: 2.5; }
+.dp-curva-hz { display: grid; grid-template-columns: repeat(10, 1fr); font-size: .66rem; font-weight: 800; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.dp-curva-sotto { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: .8rem; font-weight: 900; color: var(--muted); }
+.dp-curva-sotto .ok { color: var(--accent-deep); }
+.dp-onda { display: inline-flex; gap: 2px; align-items: center; height: 14px; }
+.dp-onda i { width: 3px; height: 8px; border-radius: 2px; background: var(--accent); animation: dp-onda .7s ease-in-out infinite alternate both; }
+.dp-onda i:nth-child(2) { animation-delay: .15s; } .dp-onda i:nth-child(3) { animation-delay: .3s; } .dp-onda i:nth-child(4) { animation-delay: .45s; }
+@keyframes dp-onda { from { height: 3px; } to { height: 14px; } }
+@media (prefers-reduced-motion: reduce) { .dp-riga, .dp-risposta, .dp-pensa i, .dp-onda i { animation: none; } }
 @media (prefers-color-scheme: dark) {
-  .dp-chip, .dp-tondo.dp-chiedi, .dp-dj-tag .pronta { color: var(--accent); }
+  .dp-chip, .dp-tondo.dp-chiedi, .dp-dj-tag .pronta, .dp-curva-sotto .ok { color: var(--accent); }
   .dp-cop { background: hsl(var(--h) 35% 30%); }
 }

@@ -37,3 +37,6 @@ drill, trap, afrohouse, reggaeton, jerseyclub, techno, house), `mashup` (voce di
 4. Salvataggio in `.m4a` con la scritta "uso personale, non distribuire" nei dati del file.
 
 Brani di prova: Josh Woodward, album *Ashes*, licenza Creative Commons BY 4.0 (archive.org).
+
+Compressore del «DJ del suono»: Pressure5 di Airwindows (Chris Johnson), licenza MIT, https://www.airwindows.com/pressure5/ .
+Si trova in C:\Program Files\EqualizerAPO\config\vst\Pressure564.dll (impostazioni passate con ChunkData, vedi dj/motore/equalizzatore.py).

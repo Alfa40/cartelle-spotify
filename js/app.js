@@ -1,17 +1,17 @@
-import * as auth from './auth.js?v=55';
-import * as api from './api.js?v=55';
-import * as folders from './folders.js?v=55';
-import * as lib from './library.js?v=55';
-import * as crit from './criteria.js?v=55';
-import * as catalog from './catalog.js?v=55';
-import * as tags from './tags.js?v=55';
-import { ICONS } from './icons.js?v=55';
-import * as dj from './dj.js?v=55';
-import * as spesa from './spesa.js?v=55';
-import * as studio from './studio.js?v=55';
-import { elencoBrani } from './brani.js?v=55';
-import * as ordina from './ordina.js?v=55';
-import * as scopri from './scopri.js?v=55';
+import * as auth from './auth.js?v=56';
+import * as api from './api.js?v=56';
+import * as folders from './folders.js?v=56';
+import * as lib from './library.js?v=56';
+import * as crit from './criteria.js?v=56';
+import * as catalog from './catalog.js?v=56';
+import * as tags from './tags.js?v=56';
+import { ICONS } from './icons.js?v=56';
+import * as dj from './dj.js?v=56';
+import * as spesa from './spesa.js?v=56';
+import * as studio from './studio.js?v=56';
+import { elencoBrani } from './brani.js?v=56';
+import * as ordina from './ordina.js?v=56';
+import * as scopri from './scopri.js?v=56';
 
 const app = document.getElementById('app');
 const showError = (msg) => toast(`Errore: ${msg}`, 8000);
@@ -2362,6 +2362,9 @@ const DP_TESTI = {
     'I mix accesi si rifanno da soli ogni giorno.', 'Il fumetto in alto serve a chiedere. Scrivi un mix o una ricerca, con parole tue.',
     'Le tue playlist fatte a mano non le tocca mai.'],
   aiuto_suono: ['Cambia il suono della cassa del PC.', 'Il DJ sceglie il suono di ogni canzone. Ci pensa Claude.',
+    'La curva mostra 10 zone del suono: a sinistra i bassi profondi, a destra l\'aria.',
+    'Dopo 20 secondi il PC ascolta la canzone e la ritocca. Pareggia anche il volume, così tutte suonano forti uguali.',
+    'Il compressore rende il suono più compatto e pieno.',
     'Prepara la canzone dopo, prima che parta. Così non aspetti.', 'Una canzone già sentita è subito pronta.',
     'Se muovi tu i cursori, vinci tu fino alla canzone dopo.', 'In «Indicazioni» scrivi le tue regole. Il DJ le segue sempre.',
     'Festa: Claude sceglie i brani e dove tagliarli. Il PC taglia a fine battuta e sfuma piano. Mai tagli netti.',
@@ -2501,10 +2504,64 @@ async function showDalPC() {
       <div class="dp-dj-brano"><div class="dp-cop" style="--h:${hue(a.a)}">${DP_ICO.nota}</div>
         <div class="dp-testo"><span class="dp-dj-quando">Adesso</span><b>${esc(a.t)}</b><small>${esc(a.a)}</small><div class="dp-dj-tag">${ora}</div></div></div>
       <div class="dp-dj-tempo"><span data-dj-pos></span><div class="dp-barra"><i data-dj-bar></i></div><span>${dpMinuti(a.dur)}</span></div>
+      ${d.sul_pc ? djCurva(a, d) : ''}
       ${b ? `<div class="dp-dj-sep"></div><div class="dp-dj-brano"><div class="dp-cop" style="--h:${hue(b.a)}">${DP_ICO.nota}</div>
         <div class="dp-testo"><span class="dp-dj-quando">Dopo</span><b>${esc(b.t)}</b><small>${esc(b.a)}</small>
           <div class="dp-dj-tag">${b.pronto ? `<span class="pronta">Pronta</span>${djTag(b.v)}` : djPensa(d)}</div></div></div>` : ''}`}`;
     djTempo();
+    djMuovi();
+  };
+  // ---- curva del DJ: 10 zone, da 32 Hz (bassi profondi) a 16k (aria). Si muove piano fino alla forma nuova ----
+  const CURVA_HZ = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
+  const CURVA_W = 300, CURVA_H = 84;
+  const curvaY = (db) => CURVA_H / 2 - db * (CURVA_H / 2 - 6) / 8, curvaX = (i) => 14 + i * (CURVA_W - 28) / 9;
+  const da3 = (v) => [v.bassi, v.bassi, v.bassi * .6, v.bassi * .2, v.voci * .3, v.voci * .8, v.voci, v.voci * .6 + v.acuti * .3, v.acuti, v.acuti];
+  const curvaD = (a) => a.map((db, i) => [curvaX(i), curvaY(db)]).reduce((s, p, i, P) => {
+    if (!i) return `M${p[0]},${p[1]}`;
+    const mx = (P[i - 1][0] + p[0]) / 2;
+    return `${s} C${mx},${P[i - 1][1]} ${mx},${p[1]} ${p[0]},${p[1]}`;
+  }, '');
+  const DJ_STEREO = { largo: 'Stereo largo', stretto: 'Stereo stretto' };
+  const djCurva = (a, d) => {
+    const meta = a.mio ? da3(d.eq_v || { bassi: 0, voci: 0, acuti: 0 }) : a.bande;
+    if (!meta) return '';
+    suono.meta = meta;
+    if (!suono.curva) suono.curva = meta.slice();
+    const c = suono.curva, path = curvaD(c);
+    const sotto = a.mio ? '<span>La curva segue i tuoi cursori</span>'
+      : a.ascolta ? '<span class="dp-onda"><i></i><i></i><i></i><i></i></span><span>Il PC ascolta…</span>'
+      : a.orecchio ? `<span class="ok">${esc(a.orecchio)}</span>`
+      : `<span>Scelta da Claude · il PC ascolta dopo ${d.orecchio_da || 20} s</span>`;
+    const tag = a.mio ? '' : [a.vol ? `Volume ${a.vol > 0 ? '+' : ''}${a.vol}` : 'Volume pari', DJ_STEREO[a.stereo],
+      a.comp && a.comp !== 'no' ? `Compressore ${a.comp}` : 'Niente compressore'].filter(Boolean).map((t) => `<span>${t}</span>`).join('');
+    return `<div class="dp-curva" aria-label="Curva del suono"><svg viewBox="0 0 ${CURVA_W} ${CURVA_H}">
+        <line class="zero" x1="6" x2="${CURVA_W - 6}" y1="${CURVA_H / 2}" y2="${CURVA_H / 2}"/>
+        <path class="area" data-c-area d="${path} L${curvaX(9)},${CURVA_H / 2} L${curvaX(0)},${CURVA_H / 2} Z"/>
+        <path class="linea" data-c-linea d="${path}"/>
+        ${c.map((v, i) => `<circle class="pt" data-c-p="${i}" cx="${curvaX(i)}" cy="${curvaY(v)}" r="3.5"/>`).join('')}</svg>
+      <div class="dp-curva-hz">${CURVA_HZ.map((h) => `<span>${h}</span>`).join('')}</div>
+      <div class="dp-curva-sotto">${sotto}</div></div>
+      ${tag ? `<div class="dp-dj-tag">${tag}</div>` : ''}`;
+  };
+  const djMuovi = () => {
+    if (!suono?.meta || !suono.curva || suono.curvaGira) return;
+    if (suono.meta.every((v, i) => Math.abs(v - suono.curva[i]) < .01)) return;
+    const da = suono.curva.slice(), t0 = performance.now();
+    suono.curvaGira = true;
+    const passo = (t) => {
+      const k = Math.min(1, (t - t0) / 700), e = 1 - (1 - k) ** 3, meta = suono.meta;
+      suono.curva = da.map((x, i) => x + (meta[i] - x) * e);
+      const el = suono.el, l = el.querySelector('[data-c-linea]');
+      if (l) {
+        const p = curvaD(suono.curva);
+        l.setAttribute('d', p);
+        el.querySelector('[data-c-area]').setAttribute('d', `${p} L${curvaX(9)},${CURVA_H / 2} L${curvaX(0)},${CURVA_H / 2} Z`);
+        suono.curva.forEach((v, i) => el.querySelector(`[data-c-p="${i}"]`)?.setAttribute('cy', curvaY(v)));
+      }
+      if (k < 1) requestAnimationFrame(passo);
+      else { suono.curvaGira = false; djMuovi(); }
+    };
+    requestAnimationFrame(passo);
   };
   const djTempo = () => {        // la barra avanza da sola tra una domanda al PC e l'altra
     const a = suono?.d?.adesso, bar = suono?.el.querySelector('[data-dj-bar]');

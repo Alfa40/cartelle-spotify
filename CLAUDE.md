@@ -97,6 +97,17 @@ L’elenco degli strumenti usati da questo progetto (AI locali, programmi, libre
   crea la playlist, la fa partire sull'app Spotify del PC; dati/dalpc/festa_bozza.json e feste.json), taglio in
   dj/motore/dj_suono.py (_taglia: ascolto 6 s con ffmpeg+librosa, punto a inizio battuta, volume giù fino a −30 dB con
   equalizzatore.attenua, salto agli ultimi 8,5 s, volume su). I tagli funzionano solo con il DJ acceso. Indirizzo /api/dalpc/festa.
+- 19/12/2026: equalizzatore avanzato per il «DJ del suono» (risposte del proprietario). Il DJ usa: 10 zone precise
+  (GraphicEQ 32 Hz-16 kHz), volume uguale tra canzoni, stereo (normale/largo/stretto) e compressore (no/leggero/medio/forte).
+  Decide così: Claude sceglie da titolo e artista, poi il PC ascolta ~8 s del suono che esce (dopo 20 s di canzone) e
+  ritocca: pareggia il volume e corregge le zone molto fuori posto («orecchio»). Il proprietario ALLARGA a questo scopo
+  l'eccezione all'ascolto dell'audio di Spotify, sapendo che va contro i Termini (niente si registra né si salva).
+  Telefono: i 3 cursori restano; sopra, nella scheda del DJ, una curva delle 10 zone con volume, stereo e compressore;
+  se il proprietario tocca, vince lui fino al brano dopo. Le regolazioni salvate a 3 cursori si rifanno col DJ nuovo.
+  Compressore: Pressure5 di Airwindows (gratis, MIT), scaricato col sì del proprietario, in config/vst di Equalizer APO;
+  accetta le impostazioni solo con ChunkData (i nomi dei parametri vengono ignorati: provato col Benchmark di APO).
+  Esempio approvato e costruito il 19/12/2026. Numeri da regolare in testa a dj/motore/dj_suono.py (ORECCHIO_*, VOLUME_GIUSTO,
+  RIFERIMENTO, TOLLERANZA) e dj/motore/equalizzatore.py (BANDE, PRESSIONE).
 - 18/12/2026: la cassa Realtek ignora Equalizer APO. Scelta del proprietario: cassa virtuale VB-Cable (gratis, offerta
   libera). Uscita predefinita di Windows = "CABLE Input" (lì lavora Equalizer APO), che con "Ascolta questo dispositivo"
   manda il suono agli Altoparlanti Realtek. Il file delle regole sta in C:\Program Files\EqualizerAPO\config\cartelle-spotify.txt

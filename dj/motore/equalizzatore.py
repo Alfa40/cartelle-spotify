@@ -6,6 +6,8 @@ a config.txt con una riga "Include:"; deve stare lì perché l'audio di Windows 
 il suono riparte com'era. "Spento" = file senza regole = suono normale.
 
 Una regolazione = 3 cursori (bassi, voci, acuti) + volume + stereo + "ritocchi" fini (li mette solo Claude).
+Il «DJ del suono» (dj_suono.py) mette in più "dj": 10 zone (GraphicEQ), volume, stereo e compressore del brano.
+Appena il proprietario tocca qualcosa, "dj" si toglie e vincono i suoi 3 cursori.
 """
 import json
 import re
@@ -39,6 +41,12 @@ STEREO = {
 }
 NOMI_STEREO = {"normale": "Normale", "largo": "Stereo largo", "stretto": "Stereo stretto", "mono": "Mono",
                "scambia": "Destra ↔ sinistra"}
+
+# «DJ del suono»: le 10 zone (Hz) e il compressore (Pressure5 di Airwindows, licenza MIT, in config/vst).
+BANDE = (32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+COMPRESSORE = ("no", "leggero", "medio", "forte")
+PRESSIONE = {"leggero": 0.3, "medio": 0.5, "forte": 0.75}     # quanto stringe il compressore (0-1)
+DJ_STEREO = ("normale", "largo", "stretto")
 
 # Regolazioni pronte. I ritocchi si fanno qui.
 PRONTE = {
@@ -93,6 +101,21 @@ def _pulisci(r: dict) -> dict:
             "ritocchi": rit}
 
 
+def pulisci_dj(d) -> dict | None:
+    """Regolazione del DJ con valori sicuri: {bande: 10 dB, vol, stereo, comp}."""
+    if not isinstance(d, dict) or not isinstance(d.get("bande"), list) or len(d["bande"]) != len(BANDE):
+        return None
+    return {"bande": [_num(x, -10, 10) for x in d["bande"]], "vol": _num(d.get("vol", 0), -10, 6),
+            "stereo": d.get("stereo") if d.get("stereo") in DJ_STEREO else "normale",
+            "comp": d.get("comp") if d.get("comp") in COMPRESSORE else "no"}
+
+
+def tre_da_bande(b: list) -> dict:
+    """I 3 cursori più vicini alle 10 zone (per mostrarli sul telefono)."""
+    return {"bassi": _num((b[0] + b[1] + b[2]) / 3, MIN_DB, MAX_DB), "voci": _num((b[5] + b[6] + b[7]) / 3, MIN_DB, MAX_DB),
+            "acuti": _num((b[8] + b[9]) / 2, MIN_DB, MAX_DB)}
+
+
 def _leggi_stato() -> dict:
     try:
         d = json.loads(STATO.read_text(encoding="utf-8"))
@@ -100,7 +123,8 @@ def _leggi_stato() -> dict:
         d = {}
     mie = [{"id": str(m["id"]), "nome": str(m.get("nome", ""))[:24], **_pulisci(m)}
            for m in (d.get("mie") or []) if isinstance(m, dict) and m.get("id")]
-    return {"acceso": bool(d.get("acceso")), "preset": d.get("preset") or "", **_pulisci(d), "mie": mie}
+    return {"acceso": bool(d.get("acceso")), "preset": d.get("preset") or "", **_pulisci(d), "mie": mie,
+            "dj": pulisci_dj(d.get("dj"))}
 
 
 def _salva_stato(s: dict) -> None:
@@ -117,21 +141,50 @@ def attenua(db: float) -> None:
     _scrivi_regole(_leggi_stato())
 
 
+def _vst() -> Path | None:
+    p = (_APO / "vst" / "Pressure564.dll") if _APO else None
+    return p if p and p.exists() else None
+
+
+def _riga_compressore(comp: str) -> str | None:
+    """Pressure5 prende le impostazioni solo tutte insieme (ChunkData: 6 numeri 0-1, provato col Benchmark)."""
+    dll = _vst()
+    if comp not in PRESSIONE or not dll:
+        return None
+    import base64
+    import struct
+    blocco = base64.b64encode(struct.pack("<6f", PRESSIONE[comp], 0.5, 0.5, 0.5, 0.5, 1.0)).decode()
+    return f'VSTPlugin: Library "{dll}" ChunkData "{blocco}"'
+
+
 def _scrivi_regole(s: dict) -> None:
+    giu = f"Preamp: {-_abbassa[0]:.1f} dB"          # la sfumatura del DJ: in fondo, dopo il compressore
     if not s["acceso"]:
-        REGOLE.write_text(f"Preamp: {-_abbassa[0]:.1f} dB\n" if _abbassa[0] else "# Equalizzatore spento: suono normale\n",
-                          encoding="utf-8")
+        REGOLE.write_text(giu + "\n" if _abbassa[0] else "# Equalizzatore spento: suono normale\n", encoding="utf-8")
         return
-    v = s["v"]
-    # il volume generale scende quanto la spinta più alta: così i bassi al massimo non gracchiano (niente distorsione)
-    spinta = max([0.0, *v.values(), *(x["db"] for x in s["ritocchi"])])
-    if s["stereo"] == "largo":
-        spinta += 2.5
-    righe = ["# Scritto dalla web app (Suono del PC)", f"Preamp: {s['volume'] - spinta - 0.5 - _abbassa[0]:.1f} dB"]
-    righe += [f"Filter: ON {FILTRO[k]} Gain {v[k]:.1f} dB" + (" Q 0.7" if k == "voci" else "") for k in CURSORI if v[k]]
-    righe += [f"Filter: ON PK Fc {x['hz']} Hz Gain {x['db']:.1f} dB Q {x['q']:.2f}" for x in s["ritocchi"]]
-    if STEREO[s["stereo"]]:
-        righe.append(STEREO[s["stereo"]])
+    d = s.get("dj")
+    if d:
+        spinta = max([0.0, *d["bande"]]) + (2.5 if d["stereo"] == "largo" else 0)
+        righe = ["# Scritto dal DJ del suono", f"Preamp: {s['volume'] + d['vol'] - spinta - 0.5:.1f} dB",
+                 "GraphicEQ: " + "; ".join(f"{f} {g:.1f}" for f, g in zip(BANDE, d["bande"], strict=True))]
+        if STEREO.get(d["stereo"]):
+            righe.append(STEREO[d["stereo"]])
+        comp = _riga_compressore(d["comp"])
+        if comp:
+            righe.append(comp)
+    else:
+        v = s["v"]
+        # il volume generale scende quanto la spinta più alta: così i bassi al massimo non gracchiano (niente distorsione)
+        spinta = max([0.0, *v.values(), *(x["db"] for x in s["ritocchi"])])
+        if s["stereo"] == "largo":
+            spinta += 2.5
+        righe = ["# Scritto dalla web app (Suono del PC)", f"Preamp: {s['volume'] - spinta - 0.5:.1f} dB"]
+        righe += [f"Filter: ON {FILTRO[k]} Gain {v[k]:.1f} dB" + (" Q 0.7" if k == "voci" else "") for k in CURSORI if v[k]]
+        righe += [f"Filter: ON PK Fc {x['hz']} Hz Gain {x['db']:.1f} dB Q {x['q']:.2f}" for x in s["ritocchi"]]
+        if STEREO[s["stereo"]]:
+            righe.append(STEREO[s["stereo"]])
+    if _abbassa[0]:
+        righe.append(giu)
     REGOLE.write_text("\n".join(righe) + "\n", encoding="utf-8")
 
 
@@ -170,6 +223,8 @@ def imposta(corpo: dict) -> dict:
     tutte = {k: {**_pulisci(p)} for k, p in PRONTE.items()} | {m["id"]: _pulisci(m) for m in s["mie"]}
     if "acceso" in corpo:
         s["acceso"] = bool(corpo["acceso"])
+    if any(k in corpo for k in ("preset", "regolazione", "v", "normale")):
+        s["dj"] = None                                        # tocca il proprietario: vince lui
     if corpo.get("preset") in tutte and "regolazione" not in corpo:
         s.update(tutte[corpo["preset"]], preset=corpo["preset"], acceso=True)
     elif isinstance(corpo.get("regolazione"), dict):          # Annulla: torna esattamente a prima
@@ -235,6 +290,6 @@ def chiedi(testo: str) -> dict:
         return {"stato": stato(), "frase": frase or "Questo non si può fare.", "niente": True,
                 "prima_preset": s["preset"], "prima": prima}
     prima_preset = s["preset"]
-    s.update(_pulisci(reg), acceso=True, preset="")
+    s.update(_pulisci(reg), acceso=True, preset="", dj=None)
     _salva_stato(s)
     return {"stato": stato(), "frase": frase, "niente": False, "prima_preset": prima_preset, "prima": prima}
