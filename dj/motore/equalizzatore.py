@@ -13,11 +13,12 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 import winreg
 from pathlib import Path
 
-from .percorsi import DATI
+from .percorsi import DATI, RADICE
 
 STATO = DATI / "equalizzatore.json"
 VECCHIE_REGOLE = DATI / "equalizzatore_apo.txt"            # posto vecchio: l'audio di Windows non lo legge
@@ -47,6 +48,12 @@ BANDE = (32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
 COMPRESSORE = ("no", "leggero", "medio", "forte")
 PRESSIONE = {"leggero": 0.3, "medio": 0.5, "forte": 0.75}     # quanto stringe il compressore (0-1)
 DJ_STEREO = ("normale", "largo", "stretto")
+
+# «Recupero del volume» (scelta del proprietario del 30/12/2026): quando l'equalizzatore abbassa tutto per non far
+# gracchiare (es. bassi alti), il PC alza della stessa quantità la cassa vera, che sta DOPO l'equalizzatore.
+CASSA_BASE = -6.0          # dB della cassa vera (Altoparlanti Realtek) quando non serve recuperare niente (era al 67%)
+CASSA_NOME = "Altoparlanti*"                                  # nome della cassa vera in Windows
+CASSA_SCRIPT = RADICE / "strumenti" / "audio" / "cassa-volume.ps1"
 
 # Regolazioni pronte. I ritocchi si fanno qui.
 PRONTE = {
@@ -157,10 +164,48 @@ def _riga_compressore(comp: str) -> str | None:
     return f'VSTPlugin: Library "{dll}" ChunkData "{blocco}"'
 
 
+_cassa = {"proc": None, "db": None, "vero": None, "errore_t": 0.0}
+_cassa_blocco = threading.Lock()
+recupero = [0.0]          # dB che la cassa vera sta recuperando adesso (lo usa l'«orecchio» del DJ del suono)
+
+
+def _metti_cassa(db: float) -> float | None:
+    """Mette il volume della cassa vera (dB). Un PowerShell resta acceso e cambia il volume in un attimo.
+    Restituisce il volume vero messo (la cassa Realtek va a scatti di 2 dB), o None se non riesce."""
+    db = round(min(0.0, db), 1)
+    with _cassa_blocco:
+        if _cassa["db"] == db:
+            return _cassa["vero"]
+        p = _cassa["proc"]
+        try:
+            if p is None or p.poll() is not None:
+                if time.time() - _cassa["errore_t"] < 60 or not CASSA_SCRIPT.exists():
+                    return None
+                p = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(CASSA_SCRIPT),
+                                      "-Nome", CASSA_NOME], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True, creationflags=NASCOSTO)
+                if not p.stdout.readline().startswith("pronto"):
+                    raise RuntimeError("cassa vera non trovata")
+                _cassa["proc"] = p
+            p.stdin.write(f"{db}\n")
+            p.stdin.flush()
+            risposta = p.stdout.readline().split()
+            if risposta[:1] != ["ok"]:
+                raise RuntimeError("volume non cambiato")
+            _cassa["db"], _cassa["vero"] = db, float(risposta[1].replace(",", "."))
+            return _cassa["vero"]
+        except Exception:
+            _cassa["errore_t"] = time.time()
+            _cassa["proc"] = _cassa["db"] = None
+            if p:
+                p.kill()
+            return None
+
+
 def _scrivi_regole(s: dict) -> None:
     giu = f"Preamp: {-_abbassa[0]:.1f} dB"          # la sfumatura del DJ: in fondo, dopo il compressore
     if not s["acceso"]:
-        REGOLE.write_text(giu + "\n" if _abbassa[0] else "# Equalizzatore spento: suono normale\n", encoding="utf-8")
+        _scrivi_e_recupera(giu + "\n" if _abbassa[0] else "# Equalizzatore spento: suono normale\n", 0.0)
         return
     d = s.get("dj")
     if d:
@@ -185,7 +230,28 @@ def _scrivi_regole(s: dict) -> None:
             righe.append(STEREO[s["stereo"]])
     if _abbassa[0]:
         righe.append(giu)
-    REGOLE.write_text("\n".join(righe) + "\n", encoding="utf-8")
+    _scrivi_e_recupera("\n".join(righe) + "\n", min(-CASSA_BASE, spinta + 0.5))
+
+
+def _scrivi_e_recupera(testo: str, rec: float) -> None:
+    """Scrive le regole e recupera sulla cassa vera quello che l'equalizzatore ha tolto.
+    L'ordine evita un attimo di volume troppo alto: se la cassa deve scendere, scende prima delle regole nuove."""
+    rec = max(0.0, rec)
+    vero = None
+    if rec < recupero[0]:
+        vero = _metti_cassa(CASSA_BASE + rec)
+    REGOLE.write_text(testo, encoding="utf-8")
+    if rec >= recupero[0]:
+        vero = _metti_cassa(CASSA_BASE + rec)
+    recupero[0] = max(0.0, vero - CASSA_BASE) if vero is not None else 0.0
+
+
+def sincronizza() -> None:
+    """All'avvio: riscrive le regole, così anche il volume della cassa vera torna giusto (recupero del volume)."""
+    try:
+        _scrivi_regole(_leggi_stato())
+    except OSError:
+        pass
 
 
 def collega() -> str:

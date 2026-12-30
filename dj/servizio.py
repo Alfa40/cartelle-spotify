@@ -732,6 +732,8 @@ def main() -> None:
     dalpc.avvia(log)                     # «Dal PC»: giro delle 5, ascolti ogni ora, lavori chiesti dal telefono
     from motore import dj_suono
     dj_suono.avvia(log)                  # «DJ del suono»: l'equalizzatore cambia per ogni canzone che suona sul PC
+    from motore import equalizzatore
+    threading.Thread(target=equalizzatore.sincronizza, daemon=True).start()   # regole e cassa vera allineate all'avvio
     try:
         libreria.aggiorna_generi()
     except Exception as e:

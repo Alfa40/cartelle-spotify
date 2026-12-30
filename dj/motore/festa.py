@@ -164,6 +164,8 @@ def _parti() -> None:
         else:
             p = dj_suono._spotify("/me/playlists", tok, "POST", {"name": nome, "public": False, "description": DESCRIZIONE})
             pid = p["id"]
+            b["rifai"] = pid                  # se poi non parte, «Fai partire» riusa questa playlist (niente doppioni)
+            _scrivi(BOZZA, b)
             _metti_brani(tok, pid, uris, False)
         festa = {"id": pid, "nome": nome, "stile": b["stile"], "ore": b["ore"], "n": len(uris), "quando": time.time(),
                  "tagli": {x["id"]: {"taglio": x["taglio"], "sfuma": x["sfuma"]} for x in b["brani"]}}

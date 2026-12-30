@@ -108,6 +108,13 @@ L’elenco degli strumenti usati da questo progetto (AI locali, programmi, libre
   accetta le impostazioni solo con ChunkData (i nomi dei parametri vengono ignorati: provato col Benchmark di APO).
   Esempio approvato e costruito il 19/12/2026. Numeri da regolare in testa a dj/motore/dj_suono.py (ORECCHIO_*, VOLUME_GIUSTO,
   RIFERIMENTO, TOLLERANZA) e dj/motore/equalizzatore.py (BANDE, PRESSIONE).
+- 30/12/2026: «Recupero del volume» (scelta del proprietario). Problema: alzando i bassi la musica si abbassava, perché il
+  programma abbassa tutto della spinta più alta per non far gracchiare. Ora il PC alza della stessa quantità la cassa vera
+  (Altoparlanti Realtek, che sta dopo l'equalizzatore, quindi niente distorsione), partendo da CASSA_BASE = −6 dB (era al 67%)
+  fino a 0 dB: recupera al massimo 6 dB. La cassa Realtek va a scatti di 2 dB (si arrotonda sempre in giù, mai più forte).
+  Programmino strumenti/audio/cassa-volume.ps1 (resta acceso, comandato da equalizzatore.py); l'«orecchio» del DJ tiene conto
+  del recupero. Il volume della cassa vera ora lo comanda il programma: chi lo cambia a mano in Windows viene sovrascritto
+  (per cambiare la base si cambia CASSA_BASE in dj/motore/equalizzatore.py).
 - 18/12/2026: la cassa Realtek ignora Equalizer APO. Scelta del proprietario: cassa virtuale VB-Cable (gratis, offerta
   libera). Uscita predefinita di Windows = "CABLE Input" (lì lavora Equalizer APO), che con "Ascolta questo dispositivo"
   manda il suono agli Altoparlanti Realtek. Il file delle regole sta in C:\Program Files\EqualizerAPO\config\cartelle-spotify.txt

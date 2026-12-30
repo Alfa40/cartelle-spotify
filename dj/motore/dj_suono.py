@@ -150,7 +150,10 @@ def _spotify(percorso: str, tok: str, metodo: str = "GET", corpo=None):
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             testo = r.read()
-            return json.loads(testo) if testo else None
+        try:
+            return json.loads(testo) if testo.strip() else None
+        except ValueError:                    # alcuni comandi del lettore rispondono con testo che non è JSON
+            return None
     except urllib.error.HTTPError as e:
         if e.code == 429:                     # troppe richieste: Spotify dice quanto aspettare
             time.sleep(min(60, int(e.headers.get("Retry-After") or 5)))
@@ -336,7 +339,7 @@ def _ascolta(b: dict) -> None:
         if not m or not r:
             return
         messe = _finale(r)["bande"]
-        corr = correzione(m[0], m[1], messe)
+        corr = correzione(m[0] + equalizzatore.recupero[0], m[1], messe)   # la cassa vera aggiunge il recupero
         vecchio = r.get("orecchio") or {"bande": [0] * len(messe), "vol": 0}
         corr["bande"] = [x + y for x, y in zip(corr["bande"], vecchio["bande"], strict=True)]
         corr["vol"] += vecchio["vol"]
